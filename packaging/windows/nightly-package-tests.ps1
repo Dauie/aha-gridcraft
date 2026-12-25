@@ -15,8 +15,8 @@ foreach ($bad in @('', '0.23.1', '../other', '0.23.1/elsewhere')) {
   try { Get-NightlyArchiveSpec $bad 'x64' | Out-Null } catch { $refused = $true }
   Assert $refused 'unsafe artifact version was accepted'
 }
-Assert-NightlyFlavor 'GridCraft Nightly' 'GridCraft 0.23.1-nightly.20261120.17.1.gabcdef012345 (nightly-v1)' '0.23.1-nightly.20261120.17.1.gabcdef012345'
-foreach ($pair in @(@('GridCraft', 'GridCraft 0.23.1 (nightly-v1)'), @('GridCraft Nightly', 'GridCraft 0.23.1'))) {
+Assert-NightlyFlavor 'Aha Lattice Nightly' 'GridCraft 0.23.1-nightly.20261120.17.1.gabcdef012345 (nightly-v1)' '0.23.1-nightly.20261120.17.1.gabcdef012345'
+foreach ($pair in @(@('GridCraft', 'GridCraft 0.23.1 (nightly-v1)'), @('Aha Lattice Nightly', 'GridCraft 0.23.1'))) {
   $refused = $false
   try { Assert-NightlyFlavor $pair[0] $pair[1] '0.23.1-nightly.20261120.17.1.gabcdef012345' } catch { $refused = $true }
   Assert $refused 'stable or mismatched build flavor was accepted'
@@ -93,3 +93,48 @@ try {
   if (Test-Path -LiteralPath $gitRoot) { Remove-Item -LiteralPath $gitRoot -Recurse -Force }
 }
 Write-Output 'nightly source state is read from git and a dirty checkout is refused'
+
+# Positive controls first: a broken validator must not turn all negatives green.
+. (Join-Path $PSScriptRoot 'studio-identity.ps1')
+$gui = @{ Machine = 0x8664; Subsystem = 2 }
+$stableInfo = @{
+  ProductName = 'Aha Lattice'; ProductVersion = '1.2.3'; FileDescription = 'Aha Lattice spreadsheet'
+  InternalName = 'gridcraft'; OriginalFilename = 'gridcraft.exe'; Comments = 'gridcraft/stable'
+}
+$nightInfo = $stableInfo.Clone()
+$nightInfo.ProductName = 'Aha Lattice Nightly'
+$nightInfo.FileDescription = 'Aha Lattice Nightly spreadsheet'
+$nightInfo.ProductVersion = '1.2.3-nightly.20261120.17.1.gabcdef012345'
+$nightInfo.Comments = 'gridcraft/nightly-v1'
+Assert-StudioGui $stableInfo '1.2.3' 'stable' $gui 0x8664
+Assert-StudioGui $nightInfo $nightInfo.ProductVersion 'nightly-v1' $gui 0x8664
+function Expect-Refusal($Info, $Version, $Channel, $Header) {
+  try { Assert-StudioGui $Info $Version $Channel $Header 0x8664 } catch { return }
+  throw "accepted invalid GUI for $Channel $Version"
+}
+Expect-Refusal $null '1.2.3' 'stable' $gui
+Expect-Refusal $nightInfo '1.2.3' 'stable' $gui
+Expect-Refusal $nightInfo $nightInfo.ProductVersion 'stable' $gui
+Expect-Refusal $stableInfo $nightInfo.ProductVersion 'nightly-v1' $gui
+Expect-Refusal $stableInfo '1.2.3' 'unknown' $gui
+Expect-Refusal $stableInfo '1.2.3' 'stable' @{ Machine = 0xAA64; Subsystem = 2 }
+Expect-Refusal $stableInfo '1.2.3' 'stable' @{ Machine = 0x8664; Subsystem = 3 }
+foreach ($key in $stableInfo.Keys) {
+  $bad = $stableInfo.Clone(); $bad.Remove($key)
+  Expect-Refusal $bad '1.2.3' 'stable' $gui
+  $bad[$key] = 'unexpected'
+  Expect-Refusal $bad '1.2.3' 'stable' $gui
+  $bad = $nightInfo.Clone(); $bad.Remove($key)
+  Expect-Refusal $bad $nightInfo.ProductVersion 'nightly-v1' $gui
+}
+foreach ($wrong in @('', 'GridCraft', 'GridCraft Nightly', 'Aha Lattice Nightly', 'Aha Lattice ', 'another product')) {
+  $bad = $stableInfo.Clone(); $bad.ProductName = $wrong
+  Expect-Refusal $bad '1.2.3' 'stable' $gui
+}
+foreach ($wrong in @('', '1.2.4', '1.2.3-rc.1', $nightInfo.ProductVersion)) {
+  Expect-Refusal $stableInfo $wrong 'stable' $gui
+}
+$bad = $stableInfo.Clone(); $bad.Comments = $nightInfo.Comments
+Expect-Refusal $bad '1.2.3' 'stable' $gui
+$bad = $nightInfo.Clone(); $bad.ProductName = 'GridCraft Nightly'
+Expect-Refusal $bad $nightInfo.ProductVersion 'nightly-v1' $gui

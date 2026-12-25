@@ -52,16 +52,15 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon(build_channel::windows_icon_path(nightly))
-        .set("ProductName", if nightly { "GridCraft Nightly" } else { "GridCraft" })
-        .set("FileDescription", if nightly { "GridCraft Nightly spreadsheet" } else { "GridCraft spreadsheet" })
+        .set("ProductName", if nightly { "Aha Lattice Nightly" } else { "Aha Lattice" })
+        .set("FileDescription", if nightly { "Aha Lattice Nightly spreadsheet" } else { "Aha Lattice spreadsheet" })
         .set("CompanyName", "Learning Machines LLC")
         .set("LegalCopyright", "Copyright (c) the GridCraft authors. MIT OR Apache-2.0.")
         .set("OriginalFilename", "gridcraft.exe")
         .set("InternalName", "gridcraft");
-    if nightly {
-        // The Launcher compares the PE ProductVersion with the exact feed identity.
-        res.set("ProductVersion", &built_version);
-    }
+    // Explicit for both channels; the launch protocol still uses the original CLI name.
+    res.set("ProductVersion", &built_version);
+    res.set("Comments", if nightly { "gridcraft/nightly-v1" } else { "gridcraft/stable" });
     if let Err(e) = res.compile() {
         if std::env::var_os("GRIDCRAFT_REQUIRE_WINRES").is_some() {
             eprintln!("embedding Windows resources failed: {e}");
