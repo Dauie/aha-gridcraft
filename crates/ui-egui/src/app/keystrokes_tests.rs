@@ -51,7 +51,7 @@ fn frames(events: &[Event], place: Place) -> Vec<Vec<Event>> {
     let mut keys = Keystrokes::default();
     let (mut raw, mut frames) = (events.to_vec(), Vec::new());
     for pass in 0..200 {
-        let more = keys.split(&mut raw, place, pass);
+        let more = keys.split(&mut raw, place, false, pass);
         frames.push(std::mem::take(&mut raw));
         if !more {
             break;
@@ -120,19 +120,19 @@ fn a_hidden_window_takes_nothing_twice_and_in_order() {
         let mut keys = Keystrokes::default();
         let all = [text("1"), key(Key::Enter, true, Modifiers::NONE), text("2"), text("3")];
         let mut raw = all[..3].to_vec();
-        assert!(keys.split(&mut raw, Place::Field, 7));
+        assert!(keys.split(&mut raw, Place::Field, false, 7));
         assert_eq!(raw, all[..1]);
         // No pass has run: the host comes back with the untaken input or keeps it, and with a new letter.
         if !given_back {
             raw.clear();
         }
         raw.push(all[3].clone());
-        assert!(!keys.split(&mut raw, Place::Field, 7), "a hidden window is not kept busy");
+        assert!(!keys.split(&mut raw, Place::Field, false, 7), "a hidden window is not kept busy");
         assert_eq!(raw, all[..usize::from(given_back)]);
         let mut taken = all[..1].to_vec();
         for pass in 8..12 {
             raw.clear();
-            keys.split(&mut raw, Place::Field, pass);
+            keys.split(&mut raw, Place::Field, false, pass);
             taken.append(&mut raw);
         }
         assert_eq!(taken, all);
@@ -144,7 +144,7 @@ fn one_keystroke_in_a_frame_is_never_delayed_in_a_field() {
     let mut keys = Keystrokes::default();
     for (pass, stroke) in typed("ab\ncd\te<f", false).into_iter().enumerate() {
         let mut raw = stroke.clone();
-        assert!(!keys.split(&mut raw, Place::Field, pass as u64));
+        assert!(!keys.split(&mut raw, Place::Field, false, pass as u64));
         assert_eq!(raw, stroke);
     }
 }
@@ -244,6 +244,45 @@ fn check(kind: Kind, opens_after: u32, strokes: &[Vec<Event>], expected: [&str; 
     assert_ne!(filled(kind, opens_after, strokes, 100, false), expected, "{kind:?}: the test does not see the fault");
 }
 
+/// A letter opens an editor that keeps Tab for itself, as a sheet's cell does; Tab comes in the very next frame.
+#[test]
+fn tab_right_after_a_field_got_the_keyboard_stays_in_it() {
+    let run = |repaired: bool| {
+        let ctx = Context::default();
+        let mut keys = Keystrokes::default();
+        let (mut open, mut cell, mut other, mut tabs) = (false, String::new(), String::new(), 0);
+        let mut frame = |events: Vec<Event>| {
+            let mut raw = RawInput { events, ..Default::default() };
+            if repaired {
+                let place = if open { Place::Entry } else { Place::Cells };
+                keys.hand_over(&ctx, &mut raw, place);
+            }
+            let mut out = ctx.run_ui(raw, |ui| {
+                let id = Id::unique("cell");
+                if open {
+                    ui.add(TextEdit::singleline(&mut cell).id(id).lock_focus(true));
+                    if ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab)) {
+                        tabs += 1;
+                    }
+                } else if let Some(letter) = ui.input(|i| i.events.iter().find_map(|e| if let Event::Text(t) = e { Some(t.clone()) } else { None })) {
+                    cell.push_str(&letter);
+                    open = true;
+                    ui.add(TextEdit::singleline(&mut cell).id(id).lock_focus(true)).request_focus();
+                }
+                ui.add(TextEdit::singleline(&mut other).id(Id::unique("other")));
+            });
+            out.textures_delta.clear();
+        };
+        (0..3).for_each(|_| frame(Vec::new()));
+        frame(vec![text("5")]);
+        frame(press(Key::Tab));
+        (0..5).for_each(|_| frame(Vec::new()));
+        (cell, tabs)
+    };
+    assert_eq!(run(true), ("5".to_owned(), 1));
+    assert_ne!(run(false), ("5".to_owned(), 1), "the test does not see the fault");
+}
+
 const KINDS: [Kind; 3] = [Kind::Plain, Kind::TakenBefore, Kind::TakenAfter];
 
 #[test]
@@ -331,7 +370,7 @@ fn an_editing_shortcut_delays_nothing() {
     let mut keys = Keystrokes::default();
     for (pass, event) in [key(Key::A, true, Modifiers::CTRL), text("x"), key(Key::Backspace, true, Modifiers::NONE), text("y")].into_iter().enumerate() {
         let mut raw = vec![event.clone()];
-        assert!(!keys.split(&mut raw, Place::Field, pass as u64));
+        assert!(!keys.split(&mut raw, Place::Field, false, pass as u64));
         assert_eq!(raw, [event]);
     }
 }

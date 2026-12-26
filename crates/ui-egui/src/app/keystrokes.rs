@@ -8,7 +8,7 @@
 //!
 //! Use: keep one [`Keystrokes`] in the app and call [`Keystrokes::hand_over`] first in
 //! `raw_input_hook`. Written for the egui 0.37 forks of the suite; it needs nothing but egui.
-use egui::{Event, ImeEvent, Key, ViewportId};
+use egui::{Event, Id, ImeEvent, Key, ViewportId};
 use std::collections::VecDeque;
 
 /// Completed frames without a key that later keys wait for a text field to take the keyboard: a
@@ -47,6 +47,10 @@ pub struct Keystrokes {
     opening: Opening,
     /// Frames without a keystroke since then.
     idle: u8,
+    /// What had the keyboard when the last frame began.
+    focused: Option<Id>,
+    /// A key waits for a new field to be drawn once. Never twice in a row.
+    settling: bool,
     /// The waiting keys arrived together with the last one handed over.
     burst: bool,
 }
@@ -188,13 +192,21 @@ impl Keystrokes {
     /// `place` is what takes the keys now, usually [`Place::of`].
     pub fn hand_over(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput, place: Place) {
         // Another window's input is not in this order.
-        if raw.viewport_id == ViewportId::ROOT && self.split(&mut raw.events, place, ctx.cumulative_pass_nr()) {
+        if raw.viewport_id != ViewportId::ROOT {
+            return;
+        }
+        let focused = ctx.memory(|m| m.focused());
+        let new_field = place != Place::Keys && focused.is_some() && focused != self.focused;
+        self.focused = focused;
+        if self.split(&mut raw.events, place, new_field, ctx.cumulative_pass_nr()) {
             ctx.request_repaint();
         }
     }
 
-    /// [`Self::hand_over`] after `pass` completed passes. Returns whether a frame is needed for more.
-    fn split(&mut self, events: &mut Vec<Event>, place: Place, pass: u64) -> bool {
+    /// [`Self::hand_over`] after `pass` completed passes. `new_field`: a field got the keyboard in the
+    /// last pass. egui lets it keep Tab, Escape and the arrows only once it was drawn with the
+    /// keyboard; before that they would move the focus to another widget. Returns whether a frame is needed for more.
+    fn split(&mut self, events: &mut Vec<Event>, place: Place, new_field: bool, pass: u64) -> bool {
         if let Some((at, handed)) = &self.handed
             && *at == pass
         {
@@ -212,11 +224,11 @@ impl Keystrokes {
             Opening::UnlessField => place == Place::Keys,
             Opening::Always => true,
         };
-        if opening
-            && self.idle < FRAMES_TO_OPEN
-            && let Some(first) = waiting.iter().position(|e| step(e).is_some())
-            && (self.burst || matches!(step(&waiting[first]), Some(Step::Letter(_))))
-            && last.is_some()
+        let first = waiting.iter().position(|e| step(e).is_some());
+        self.settling = new_field && !self.settling && matches!(first.and_then(|at| step(&waiting[at])), Some(Step::Act(_)));
+        if let Some(first) = first
+            && (self.settling
+                || (opening && self.idle < FRAMES_TO_OPEN && (self.burst || matches!(step(&waiting[first]), Some(Step::Letter(_))))))
         {
             (count, last) = (begin(waiting, 0, first), None);
         }
