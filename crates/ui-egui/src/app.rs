@@ -20,6 +20,8 @@ mod files;
 mod fonts;
 mod input;
 mod keys;
+mod keystrokes;
+pub(crate) use keystrokes::Keystrokes;
 mod prefs;
 mod print;
 mod quit;
@@ -44,6 +46,7 @@ impl SheetApp {
             printing: Default::default(),
             print_pages: Default::default(),
             print_feedback_seen: None,
+            keystrokes: Default::default(),
             synthetic: Default::default(),
             ctrl_wheel: false,
             synthetic_pending: false,

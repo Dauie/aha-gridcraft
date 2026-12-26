@@ -282,6 +282,8 @@ pub struct SheetApp {
     /// has its own, parked with its other interface state while another window is active.
     pub print_pages: printing::PageRange,
     print_feedback_seen: Option<printing::Feedback>,
+    /// Keys of a slow frame that wait for the next one, so that none is lost.
+    pub(crate) keystrokes: app::Keystrokes,
     /// Synthetic input from agents, one batch per step (drags need several steps).
     pub synthetic: std::collections::VecDeque<Vec<egui::Event>>,
     /// The current wheel touch has seen Ctrl/Cmd (see `grid::end_stuck_ctrl_wheel`).
