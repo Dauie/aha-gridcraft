@@ -1,3 +1,4 @@
+use super::keystrokes::Place;
 use super::{SheetApp, control};
 
 impl SheetApp {
@@ -10,7 +11,17 @@ impl SheetApp {
         let geometry = control::CaptureGeometry::from_raw_input(raw, ctx);
         control::note_capture_geometry(self, geometry);
         self.capture_geometry_from_raw = true;
-        self.hand_over_keystrokes(ctx, raw);
+        // Fast typing: at most one key that opens, closes or leaves a cell in each frame.
+        let place = match &self.editor {
+            Some(editor) if editor.enter_mode => Place::Entry,
+            Some(_) => Place::Field,
+            None if self.text_box_editor.is_some() => Place::Field,
+            None => match Place::of(ctx) {
+                Place::Keys => Place::Cells,
+                field => field,
+            },
+        };
+        self.keystrokes.hand_over(ctx, raw, place);
         // One unapplied gesture step at a time. eframe retains an unconsumed `RawInput` for the
         // next pass and for a hidden logic-only tick, so the batch is offered once and survives
         // until a `ui` pass applies it (which pops it). Press and release stay distinct batches.

@@ -96,6 +96,12 @@ fn entries_along_a_row() {
 }
 
 #[test]
+fn single_letters_with_an_arrow_or_tab_right_after_each() {
+    check("1>2>3\n", &[("A1", "1"), ("B1", "2"), ("C1", "3")]);
+    check("1\t2\t3\n", &[("A1", "1"), ("B1", "2"), ("C1", "3")]);
+}
+
+#[test]
 fn backspace_takes_back_the_letter_before_it() {
     check("129<<34\n5<67\n", &[("A1", "134"), ("A2", "67")]);
 }

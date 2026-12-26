@@ -64,6 +64,8 @@ pub(super) fn interact(
         return;
     }
     let ctx = ui.ctx().clone();
+    // In every pass, also in one that ends early below: without its canvas the framework drops the next key.
+    crate::framework::host_canvas(&ctx, resp.id);
     // Enter/Space synthesize egui clicks; only real pointer clicks use sheet coordinates.
     let primary_clicked = resp.clicked_by(egui::PointerButton::Primary);
     let pointer = ctx.input(|i| i.pointer.clone());
@@ -722,7 +724,6 @@ fn handle_context_menu_and_keyboard(app: &mut SheetApp, input: &InteractionInput
     if primary_clicked || resp.drag_started() {
         resp.request_focus();
     }
-    crate::framework::host_canvas(&ctx, resp.id);
     keyboard(app, &ctx, resp, geo, sh);
 }
 

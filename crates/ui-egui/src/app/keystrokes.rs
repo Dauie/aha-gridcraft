@@ -1,37 +1,72 @@
-//! Hands the keys of a slow frame over in steps.
+//! Hands the keys of a slow frame over in steps, so that fast typing loses none.
 //!
-//! A slow frame brings several keystrokes at once. The grid and the cell editor each look at a
-//! whole frame: the first letter opens the editor, Enter closes it wherever it stands among the
-//! letters. So a frame may hold only keys that belong together; the rest waits, in order, for the
-//! next frame. Without this, `12 Enter 30 Enter` typed quickly stored `1` and nothing else.
-use super::SheetApp;
-use egui::{Event, ImeEvent, Key};
+//! A slow frame brings several keystrokes at once, but egui and most widgets look at a frame as a
+//! whole: a one-line field drops what follows Enter, and Tab is found only after the field has
+//! read every letter of the frame. So a frame may hold only keys that belong together: the
+//! letters before Enter, Tab, Escape or a shortcut, then that key, then what follows it. The rest
+//! waits here, in order, for the next frames. A frame with a single keystroke passes unchanged.
+//!
+//! Use: keep one [`Keystrokes`] in the app and call [`Keystrokes::hand_over`] first in
+//! `raw_input_hook`. Written for the egui 0.37 forks of the suite; it needs nothing but egui.
+use egui::{Event, ImeEvent, Key, ViewportId};
 use std::collections::VecDeque;
+
+/// Completed frames without a key that later keys wait for a text field to take the keyboard: a
+/// field that Enter, Tab or Ctrl+F opens is often drawn, and focused, only one or two frames later.
+const FRAMES_TO_OPEN: u8 = 2;
+
+/// What takes the keys in the coming frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// A text field, or an editor of the app's own that has the keyboard now.
+    Field,
+    /// No text field that egui knows: shortcuts, buttons, lists.
+    Keys,
+    /// Something where a single letter opens an editor (the cells of a sheet): each letter alone.
+    Cells,
+    /// A cell opened by typing: letters stay in it, but the first arrow key closes it.
+    Entry,
+}
+
+impl Place {
+    /// [`Place::Field`] while an egui text field has the keyboard, else [`Place::Keys`]. An app
+    /// that types on its own canvas says [`Place::Field`] itself while it does.
+    pub fn of(ctx: &egui::Context) -> Self {
+        if ctx.text_edit_focused() { Self::Field } else { Self::Keys }
+    }
+}
 
 /// Input waiting for its frame.
 #[derive(Default)]
-pub(crate) struct Keystrokes {
+pub struct Keystrokes {
     waiting: VecDeque<Event>,
-    /// `cumulative_pass_nr` when keys were last handed over. A hidden window runs no pass and
-    /// keeps that input, so nothing may be added to it until a pass has taken it.
-    handed_at_pass: Option<u64>,
+    /// What was handed over last, and after how many passes. While no further pass has run (a
+    /// hidden window), that input is still untaken and nothing may be added to it.
+    handed: Option<(u64, Vec<Event>)>,
+    /// Whether the last keystroke may open or move a text field.
+    opening: Opening,
+    /// Frames without a keystroke since then.
+    idle: u8,
+    /// The waiting keys arrived together with the last one handed over.
+    burst: bool,
 }
 
-/// What takes the keys now.
-#[derive(Clone, Copy, PartialEq)]
-enum Taker {
-    /// The grid, or a widget this module knows nothing about.
-    Grid,
-    /// A cell editor opened by typing: an arrow key ends the entry.
-    Entry,
-    /// A text field: letters and caret keys stay in it.
-    Field,
+/// Whether a keystroke may give the keyboard to another text field.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Opening {
+    #[default]
+    No,
+    /// If none has the keyboard in the next frame, one may be about to get it.
+    UnlessField,
+    /// The field that has the keyboard now may still lose it to another: Ctrl+F, Escape, F2.
+    Always,
 }
 
-/// An input event that can change what takes the next one.
+/// An event that can change what takes the next one.
 #[derive(Clone, Copy, PartialEq)]
-enum Step {
-    Letter,
+enum Step<'a> {
+    /// Typed text, or text of an input method.
+    Letter(&'a str),
     /// A key that acts instead of typing.
     Act(Key),
     /// A key with Ctrl or Cmd.
@@ -40,10 +75,28 @@ enum Step {
     Click,
 }
 
-/// The step `event` is, if it is one. Every other event belongs to the step before it.
-fn step(event: &Event) -> Option<Step> {
+impl Step<'_> {
+    fn opening(self) -> Opening {
+        match self {
+            Self::Act(Key::Backspace | Key::Delete) | Self::Letter(_) | Self::Clipboard => Opening::No,
+            Self::Act(key) if moves(key) => Opening::No,
+            Self::Act(Key::Enter | Key::Tab | Key::Insert) | Self::Click => Opening::UnlessField,
+            // Selecting, copying, undoing and marking keep the text that is open.
+            Self::Chord(Key::A | Key::B | Key::C | Key::I | Key::U | Key::V | Key::X | Key::Y | Key::Z) => Opening::No,
+            Self::Chord(key) if moves(key) || matches!(key, Key::Backspace | Key::Delete) => Opening::No,
+            Self::Act(_) | Self::Chord(_) => Opening::Always,
+        }
+    }
+}
+
+/// The step `event` is, if it is one. Every other event belongs to a step beside it.
+fn step(event: &Event) -> Option<Step<'_>> {
+    let types = |text: &str| text.chars().any(|c| !c.is_control());
     match event {
-        Event::Text(text) | Event::Ime(ImeEvent::Commit(text)) if !text.is_empty() && !text.chars().any(char::is_control) => Some(Step::Letter),
+        Event::Text(text) | Event::Ime(ImeEvent::Commit(text) | ImeEvent::Preedit { text, .. }) => types(text).then_some(Step::Letter(text)),
+        // Such as deleting the text around the cursor, which goes with the commit after it.
+        Event::Ime(_) => Some(Step::Letter("")),
+        // Ctrl and Alt together are AltGr, which types.
         Event::Key { key, pressed: true, modifiers: m, .. } if (m.ctrl || m.command) && !m.alt => Some(Step::Chord(*key)),
         Event::Key { key, pressed: true, .. } if acts(*key) => Some(Step::Act(*key)),
         Event::Copy | Event::Cut | Event::Paste(_) | Event::PasteImage(_) => Some(Step::Clipboard),
@@ -54,7 +107,8 @@ fn step(event: &Event) -> Option<Step> {
 
 /// Keys that type no character. (Space does: it stays with its text.)
 fn acts(key: Key) -> bool {
-    moves(key) || matches!(key, Key::Enter | Key::Tab | Key::Escape | Key::Backspace | Key::Delete | Key::F2 | Key::F4)
+    use Key::{Backspace, Delete, Enter, Escape, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, Insert, Tab};
+    moves(key) || matches!(key, Enter | Tab | Escape | Backspace | Delete | Insert | F1 | F2 | F3 | F4 | F5 | F6 | F7 | F8 | F9 | F10 | F11 | F12)
 }
 
 fn moves(key: Key) -> bool {
@@ -64,132 +118,119 @@ fn moves(key: Key) -> bool {
     )
 }
 
-/// Whether `next` may come in the same frame as `last`. Repeats of a held key share a frame where
-/// that is safe, or the cursor would run on after the key is released in a slow workbook.
-fn together(last: Step, next: Step, taker: Taker) -> bool {
-    match (last, next) {
-        (Step::Letter, Step::Letter) => taker != Taker::Grid,
-        (Step::Act(a), Step::Act(b)) if a == b => match a {
-            Key::Backspace | Key::Delete => taker != Taker::Grid,
-            _ => moves(a) && taker != Taker::Entry,
-        },
-        (Step::Chord(a), Step::Chord(b)) => a == b && taker == Taker::Grid,
-        // The browser reports Ctrl+C as a key and as a copy.
+fn is_press(event: &Event) -> bool {
+    matches!(event, Event::Key { pressed: true, .. })
+}
+
+/// Whether the step at `next` may come in the same frame as the one at `last`.
+fn together(events: &[Event], last: usize, next: usize, place: Place) -> bool {
+    let (Some(a), Some(b)) = (step(&events[last]), step(&events[next])) else { return true };
+    let between = &events[last + 1..next];
+    // egui marks repeats later, so a held key is known by its missing release. Its repeats share
+    // a frame, or they would run on after the key is let go.
+    let held = !between.iter().any(|e| matches!(e, Event::Key { pressed: false, .. }));
+    match (a, b) {
+        (Step::Letter(a), Step::Letter(b)) => place != Place::Cells || (a == b && held && between.iter().any(is_press)),
+        (Step::Act(a), Step::Act(b)) => a == b && held && !(place == Place::Entry && moves(a)),
+        (Step::Chord(a), Step::Chord(b)) => a == b && held,
+        // A key right before the text of an input method was pressed in the input method.
+        (Step::Act(_), Step::Letter(_)) => between.is_empty() && matches!(events[next], Event::Ime(ImeEvent::Commit(_))),
+        // Ctrl+C arrives as a key and as a copy.
         (Step::Chord(_), Step::Clipboard) | (Step::Click, Step::Click) => true,
         _ => false,
     }
 }
 
-/// How many of `events` go into this frame.
-fn first_frame<'a>(events: impl Iterator<Item = &'a Event>, taker: Taker) -> (usize, Option<Step>) {
-    let mut last = None;
-    let mut count = 0;
-    for event in events {
-        match (last, step(event)) {
-            (Some(last), Some(next)) if !together(last, next, taker) => break,
-            // Releasing Shift right after Shift+Enter must not turn it into Enter.
-            (Some(Step::Act(_) | Step::Chord(_) | Step::Click), None) if matches!(event, Event::ModifiersChanged(_)) => break,
-            (_, next) => last = next.or(last),
+/// Where the keystroke of the step at `at` begins, not before `from`: with the change of the
+/// modifiers and the key press that belong to it. A browser's canvas sends a letter's text before
+/// its key, every other source after it.
+fn begin(events: &[Event], from: usize, at: usize) -> usize {
+    let names = |event: &Event, key: Key| match event {
+        Event::Text(text) => text.eq_ignore_ascii_case(key.symbol_or_name()) || (key == Key::Space && text == " "),
+        _ => false,
+    };
+    let mut start = at;
+    if let (Event::Text(_), Some(Event::Key { key, pressed: true, .. })) = (&events[at], at.checked_sub(1).map(|i| &events[i]))
+        && at > from
+        && step(&events[at - 1]).is_none()
+    {
+        let before = at.checked_sub(2).map(|i| &events[i]);
+        let of_the_text_before = before.is_some_and(|e| matches!(e, Event::Text(_)) && (names(e, *key) || !names(&events[at], *key)));
+        if !of_the_text_before {
+            start -= 1;
         }
-        count += 1;
     }
-    (count, last)
+    while start > from && matches!(events[start - 1], Event::ModifiersChanged(_)) {
+        start -= 1;
+    }
+    start
+}
+
+/// How many of `events` go into this frame, and the place of the last step among them.
+fn first_frame(events: &[Event], place: Place) -> (usize, Option<usize>) {
+    let mut last: Option<usize> = None;
+    for (at, event) in events.iter().enumerate() {
+        match (last, step(event)) {
+            (Some(l), Some(_)) if !together(events, l, at, place) => return (begin(events, l + 1, at), last),
+            (_, Some(_)) => last = Some(at),
+            // Letting Shift go right after Shift+Tab must not make it Tab.
+            (Some(l), None) if matches!(event, Event::ModifiersChanged(_)) && !matches!(step(&events[l]), Some(Step::Letter(_))) => {
+                return (at, last);
+            }
+            _ => {}
+        }
+    }
+    (events.len(), last)
 }
 
 impl Keystrokes {
-    /// Leaves in `events` what this frame may take, after `pass` completed passes. Returns whether more is waiting.
-    fn hand_over(&mut self, events: &mut Vec<Event>, taker: Taker, pass: u64) -> bool {
-        self.waiting.extend(events.drain(..));
-        if self.handed_at_pass != Some(pass) {
-            let (count, last) = first_frame(self.waiting.iter(), taker);
-            events.extend(self.waiting.drain(..count));
-            self.handed_at_pass = last.map(|_| pass);
-        }
-        !self.waiting.is_empty()
-    }
-}
-
-impl SheetApp {
-    /// Keeps back the keys that must wait for the next frame.
-    pub(super) fn hand_over_keystrokes(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if raw.viewport_id != egui::ViewportId::ROOT {
-            return;
-        }
-        let taker = match &self.editor {
-            Some(editor) if editor.enter_mode => Taker::Entry,
-            Some(_) => Taker::Field,
-            None if self.text_box_editor.is_some() || self.dialog.is_some() => Taker::Field,
-            None => Taker::Grid,
-        };
-        if self.keystrokes.hand_over(&mut raw.events, taker, ctx.cumulative_pass_nr()) {
+    /// Leaves in `raw` what the coming frame may take and keeps the rest for the next ones.
+    /// `place` is what takes the keys now, usually [`Place::of`].
+    pub fn hand_over(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput, place: Place) {
+        // Another window's input is not in this order.
+        if raw.viewport_id == ViewportId::ROOT && self.split(&mut raw.events, place, ctx.cumulative_pass_nr()) {
             ctx.request_repaint();
         }
+    }
+
+    /// [`Self::hand_over`] after `pass` completed passes. Returns whether a frame is needed for more.
+    fn split(&mut self, events: &mut Vec<Event>, place: Place, pass: u64) -> bool {
+        if let Some((at, handed)) = &self.handed
+            && *at == pass
+        {
+            // The window is hidden and has not taken the last input. The host gives it
+            // back in front of the new events; one that keeps it is right here too.
+            let given_back = if events.starts_with(handed) { handed.len() } else { 0 };
+            self.waiting.extend(events.drain(given_back..));
+            return false;
+        }
+        self.waiting.extend(events.drain(..));
+        let waiting = self.waiting.make_contiguous();
+        let (mut count, mut last) = first_frame(waiting, place);
+        let opening = match self.opening {
+            Opening::No => false,
+            Opening::UnlessField => place == Place::Keys,
+            Opening::Always => true,
+        };
+        if opening
+            && self.idle < FRAMES_TO_OPEN
+            && let Some(first) = waiting.iter().position(|e| step(e).is_some())
+            && (self.burst || matches!(step(&waiting[first]), Some(Step::Letter(_))))
+            && last.is_some()
+        {
+            (count, last) = (begin(waiting, 0, first), None);
+        }
+        match last.and_then(|at| step(&waiting[at])) {
+            Some(step) => (self.opening, self.idle) = (step.opening(), 0),
+            None => self.idle = self.idle.saturating_add(1),
+        }
+        events.extend(self.waiting.drain(..count));
+        self.burst = !self.waiting.is_empty();
+        self.handed = (!events.is_empty()).then(|| (pass, events.clone()));
+        self.burst
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use egui::Modifiers;
-
-    fn press(key: Key, modifiers: Modifiers) -> Event {
-        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
-    }
-
-    fn letter(text: &str) -> Event {
-        Event::Text(text.into())
-    }
-
-    /// The frames `events` arrive in, all sent at once to `taker`.
-    fn frames(events: &[Event], taker: Taker) -> Vec<Vec<Event>> {
-        let mut keys = Keystrokes::default();
-        let mut raw = events.to_vec();
-        let mut frames = Vec::new();
-        for pass in 0.. {
-            let more = keys.hand_over(&mut raw, taker, pass);
-            frames.push(std::mem::take(&mut raw));
-            if !more {
-                break;
-            }
-        }
-        assert_eq!(frames.concat(), events, "nothing is lost and the order stays");
-        frames
-    }
-
-    #[test]
-    fn letters_share_a_frame_only_in_a_field() {
-        let typed = [letter("1"), letter("2"), press(Key::Enter, Modifiers::NONE), letter("3")];
-        assert_eq!(frames(&typed, Taker::Grid).len(), 4);
-        assert_eq!(frames(&typed, Taker::Entry), [typed[..2].to_vec(), typed[2..3].to_vec(), typed[3..].to_vec()]);
-    }
-
-    #[test]
-    fn a_letter_stays_with_its_key_and_a_shortcut_with_its_modifiers() {
-        let shift_space = [letter(" "), press(Key::Space, Modifiers::SHIFT)];
-        assert_eq!(frames(&shift_space, Taker::Grid).len(), 1);
-        let shift_enter = [press(Key::Enter, Modifiers::SHIFT), Event::ModifiersChanged(Modifiers::NONE)];
-        assert_eq!(frames(&shift_enter, Taker::Entry).len(), 2);
-        let copy = [press(Key::C, Modifiers::CTRL), Event::Copy, letter("5")];
-        assert_eq!(frames(&copy, Taker::Grid), [copy[..2].to_vec(), copy[2..].to_vec()]);
-    }
-
-    #[test]
-    fn a_held_key_does_not_lag_behind() {
-        let down = vec![press(Key::ArrowDown, Modifiers::NONE); 9];
-        assert_eq!(frames(&down, Taker::Grid).len(), 1);
-        assert_eq!(frames(&vec![press(Key::Backspace, Modifiers::NONE); 9], Taker::Field).len(), 1);
-    }
-
-    #[test]
-    fn input_that_no_pass_has_taken_gets_nothing_added() {
-        let mut keys = Keystrokes::default();
-        let mut raw = vec![letter("1"), letter("2")];
-        assert!(keys.hand_over(&mut raw, Taker::Grid, 7));
-        assert_eq!(raw, [letter("1")]);
-        let mut raw = vec![letter("3")];
-        assert!(keys.hand_over(&mut raw, Taker::Grid, 7), "the same pass: the window is hidden");
-        assert!(raw.is_empty());
-        assert!(keys.hand_over(&mut raw, Taker::Grid, 8));
-        assert_eq!(raw, [letter("2")]);
-    }
-}
+#[path = "keystrokes_tests.rs"]
+mod tests;
