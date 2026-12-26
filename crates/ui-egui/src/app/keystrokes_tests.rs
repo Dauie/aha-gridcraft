@@ -94,7 +94,7 @@ fn a_held_key_does_not_run_on() {
     }
     let arrows = vec![key(Key::ArrowDown, true, Modifiers::NONE); 3];
     assert_eq!(frames(&arrows, Place::Entry).len(), 3, "the first one closes the cell");
-    let held = [text("x"), key(Key::X, true, Modifiers::NONE)].repeat(9);
+    let held = vec![[text("x"), key(Key::X, true, Modifiers::NONE)]; 9].concat();
     assert_eq!(frames(&held, Place::Cells).len(), 1);
     assert_eq!(frames(&typed("xx", true).concat(), Place::Cells).len(), 2, "pressed twice");
     assert_eq!(frames(&typed("<<", true).concat(), Place::Field).len(), 2, "pressed twice");
