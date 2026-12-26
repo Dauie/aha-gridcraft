@@ -46,12 +46,19 @@ fn typed(keys: &str, text_first: bool) -> Vec<Vec<Event>> {
     keys.chars().map(stroke).collect()
 }
 
+fn split(keys: &mut Keystrokes, events: &mut Vec<Event>, place: Place, new_field: bool, pass: u64) -> bool {
+    let mut raw = RawInput { events: std::mem::take(events), ..Default::default() };
+    let more = keys.split(&mut raw, place, new_field, pass);
+    *events = raw.events;
+    more
+}
+
 /// The frames `events` arrive in, all sent at once.
 fn frames(events: &[Event], place: Place) -> Vec<Vec<Event>> {
     let mut keys = Keystrokes::default();
     let (mut raw, mut frames) = (events.to_vec(), Vec::new());
     for pass in 0..200 {
-        let more = keys.split(&mut raw, place, false, pass);
+        let more = split(&mut keys, &mut raw, place, false, pass);
         frames.push(std::mem::take(&mut raw));
         if !more {
             break;
@@ -88,6 +95,40 @@ fn a_letter_stays_with_its_key() {
 }
 
 #[test]
+fn the_space_bar_may_open_a_search_but_not_in_a_field() {
+    let typed = typed(" ab c", true).concat();
+    assert_eq!(frames(&typed, Place::Field).len(), 1);
+    let steps = |place| frames(&typed, place).iter().filter(|f| f.iter().any(|e| step(e).is_some())).count();
+    assert_eq!(steps(Place::Keys), 3, "the space, `ab` with the next one, `c`");
+}
+
+/// A checkbox cell takes the key and leaves the text only because it sees both at once.
+#[test]
+fn the_space_bar_and_its_text_share_a_frame() {
+    for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+        let (down, up) = (key(Key::Space, true, modifiers), key(Key::Space, false, modifiers));
+        for space in [[text(" "), down.clone()], [down.clone(), text(" ")]] {
+            let text_first = matches!(space[0], Event::Text(_));
+            let space = [vec![Event::ModifiersChanged(modifiers)], space.to_vec(), vec![up.clone(), Event::ModifiersChanged(Modifiers::NONE)]].concat();
+            // Between letters, after Enter, and pressed twice.
+            let around = |keys: &str| typed(keys, text_first).concat();
+            let all = [around("a"), space.clone(), around("b\n"), space.clone(), space].concat();
+            for place in [Place::Cells, Place::Keys, Place::Entry, Place::Field] {
+                let count = |f: &[Event]| {
+                    let keys = f.iter().filter(|e| matches!(e, Event::Key { key: Key::Space, pressed: true, .. })).count();
+                    (keys, f.iter().filter(|e| **e == text(" ")).count())
+                };
+                for frame in frames(&all, place) {
+                    let (keys, texts) = count(&frame);
+                    assert_eq!(keys, texts, "{place:?}, {modifiers:?}, text first: {text_first}, {frame:?}");
+                    assert!(place != Place::Cells || keys < 2, "each press alone on a grid");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_held_key_does_not_run_on() {
     for k in [Key::Backspace, Key::ArrowDown, Key::Tab] {
         assert_eq!(frames(&vec![key(k, true, Modifiers::NONE); 9], Place::Field).len(), 1, "{k:?}");
@@ -102,16 +143,72 @@ fn a_held_key_does_not_run_on() {
 
 #[test]
 fn a_shortcut_keeps_its_modifiers_and_its_clipboard() {
-    let copy = [key(Key::C, true, Modifiers::CTRL), Event::Copy, Event::ModifiersChanged(Modifiers::NONE)];
-    assert_eq!(frames(&copy, Place::Field), [copy[..2].to_vec(), copy[2..].to_vec()]);
+    let copy = [key(Key::C, true, Modifiers::CTRL), Event::Copy, key(Key::C, false, Modifiers::CTRL), Event::ModifiersChanged(Modifiers::NONE)];
+    assert_eq!(frames(&copy, Place::Field), [copy[..3].to_vec(), copy[3..].to_vec()]);
+    let cut = [key(Key::Delete, true, Modifiers::SHIFT), Event::Cut];
+    assert_eq!(frames(&cut, Place::Keys).len(), 1);
     let paste = [text("a"), Event::Paste("b".into()), key(Key::Enter, true, Modifiers::NONE), Event::Paste("c".into())];
     assert_eq!(frames(&paste, Place::Field).len(), 4);
 }
 
+/// A Mac's browser sends no release for the Z of Cmd+Z; without one the next Cmd+Z is a repeat.
 #[test]
-fn enter_pressed_in_an_input_method_stays_with_its_text() {
-    let events = [preedit("ni"), key(Key::Enter, true, Modifiers::NONE), commit("你")];
-    assert_eq!(frames(&events, Place::Field), [events[..1].to_vec(), events[1..].to_vec()]);
+fn a_waiting_shortcut_is_released_with_its_cmd_key() {
+    let cmd = Modifiers { mac_cmd: true, command: true, ..Default::default() };
+    let undo = [Event::ModifiersChanged(cmd), key(Key::Z, true, cmd), Event::ModifiersChanged(Modifiers::NONE)];
+    let mut keys = Keystrokes::default();
+    let mut raw = [vec![text("a")], undo.to_vec()].concat();
+    let mut got = Vec::new();
+    for pass in 0..4 {
+        split(&mut keys, &mut raw, Place::Field, false, pass);
+        got.append(&mut raw);
+    }
+    assert_eq!(got, [vec![text("a")], undo.to_vec(), vec![key(Key::Z, false, Modifiers::NONE)]].concat());
+}
+
+#[test]
+fn a_waiting_key_keeps_its_latin_character() {
+    let press = |key, physical| Event::Key { key, physical_key: Some(physical), pressed: true, repeat: false, modifiers: Modifiers::CTRL };
+    let mut keys = Keystrokes::default();
+    let events = vec![text("a"), press(Key::Q, Key::Q), press(Key::C, Key::I)];
+    let mut raw = RawInput { events, latin_layout_chars: vec![(Key::Q, '\''), (Key::I, 'c')], ..Default::default() };
+    assert!(keys.split(&mut raw, Place::Field, false, 1));
+    assert_eq!((raw.events.len(), raw.latin_layout_chars.len()), (1, 0));
+    // Hidden: the untaken input comes back, with a new key.
+    raw.events.push(press(Key::S, Key::O));
+    raw.latin_layout_chars.push((Key::O, 's'));
+    keys.split(&mut raw, Place::Field, false, 1);
+    let mut got = Vec::new();
+    // Each shortcut may open a field: the next one comes two empty frames later.
+    for pass in 2..12 {
+        let mut raw = RawInput::default();
+        keys.split(&mut raw, Place::Field, false, pass);
+        if !raw.events.is_empty() {
+            got.push((raw.events.len(), raw.latin_layout_chars));
+        }
+    }
+    assert_eq!(got, [(1, vec![(Key::Q, '\'')]), (1, vec![(Key::I, 'c')]), (1, vec![(Key::O, 's')])]);
+}
+
+/// Holding the space bar pans a canvas: its repeats come one by one and must not queue up.
+#[test]
+fn a_key_held_over_many_frames_is_not_delayed() {
+    for (held, text_first) in [(Key::Space, true), (Key::Space, false), (Key::Enter, true)] {
+        let mut keys = Keystrokes::default();
+        for pass in 0..20 {
+            let mut raw = vec![key(held, true, Modifiers::NONE)];
+            if held == Key::Space {
+                raw.insert(usize::from(!text_first), text(" "));
+            }
+            let sent = raw.clone();
+            assert!(!split(&mut keys, &mut raw, Place::Keys, false, pass), "{held:?}");
+            assert_eq!(raw, sent);
+        }
+        // Its release may go to another window: the next press is a new one and waits for a field.
+        split(&mut keys, &mut vec![Event::WindowFocused(false)], Place::Keys, false, 20);
+        let mut raw = if held == Key::Space { vec![text(" "), key(held, true, Modifiers::NONE)] } else { vec![key(held, true, Modifiers::NONE)] };
+        assert!(split(&mut keys, &mut raw, Place::Keys, false, 21), "{held:?}");
+    }
 }
 
 #[test]
@@ -120,19 +217,19 @@ fn a_hidden_window_takes_nothing_twice_and_in_order() {
         let mut keys = Keystrokes::default();
         let all = [text("1"), key(Key::Enter, true, Modifiers::NONE), text("2"), text("3")];
         let mut raw = all[..3].to_vec();
-        assert!(keys.split(&mut raw, Place::Field, false, 7));
+        assert!(split(&mut keys, &mut raw, Place::Field, false, 7));
         assert_eq!(raw, all[..1]);
         // No pass has run: the host comes back with the untaken input or keeps it, and with a new letter.
         if !given_back {
             raw.clear();
         }
         raw.push(all[3].clone());
-        assert!(!keys.split(&mut raw, Place::Field, false, 7), "a hidden window is not kept busy");
+        assert!(!split(&mut keys, &mut raw, Place::Field, false, 7), "a hidden window is not kept busy");
         assert_eq!(raw, all[..usize::from(given_back)]);
         let mut taken = all[..1].to_vec();
         for pass in 8..12 {
             raw.clear();
-            keys.split(&mut raw, Place::Field, false, pass);
+            split(&mut keys, &mut raw, Place::Field, false, pass);
             taken.append(&mut raw);
         }
         assert_eq!(taken, all);
@@ -144,7 +241,7 @@ fn one_keystroke_in_a_frame_is_never_delayed_in_a_field() {
     let mut keys = Keystrokes::default();
     for (pass, stroke) in typed("ab\ncd\te<f", false).into_iter().enumerate() {
         let mut raw = stroke.clone();
-        assert!(!keys.split(&mut raw, Place::Field, false, pass as u64));
+        assert!(!split(&mut keys, &mut raw, Place::Field, false, pass as u64));
         assert_eq!(raw, stroke);
     }
 }
@@ -156,7 +253,7 @@ enum Kind {
     Plain,
     /// The key is taken out of the frame before the field is drawn.
     TakenBefore,
-    /// The key is taken out of the frame after the field was drawn.
+    /// Tab is taken out of the frame after the field was drawn; Enter ends the field, as egui does it.
     TakenAfter,
 }
 
@@ -209,7 +306,8 @@ impl Form {
             if self.kind == Kind::TakenAfter && !taken {
                 take(ui);
             }
-            if self.kind == Kind::Plain && field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            // egui ends the field at Enter itself.
+            if self.kind != Kind::TakenBefore && field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 self.open = (i < 2).then_some((i + 1, self.opens_after));
             }
         }
@@ -291,6 +389,7 @@ fn enter_between_values() {
         for opens_after in [0, 1] {
             for text_first in [false, true] {
                 check(kind, opens_after, &typed("12\n30\n7", text_first), ["12", "30", "7"]);
+                check(kind, opens_after, &typed("12\n\n7", text_first), ["12", "", "7"]);
             }
         }
     }
@@ -310,15 +409,20 @@ fn tab_and_shift_tab_between_values() {
 #[test]
 fn an_input_method_and_a_paste_between_values() {
     let composed = [vec![preedit("ri")], vec![preedit(""), commit("日本")], press(Key::Enter), vec![commit("語")]];
+    // Nothing between Enter and the text, not even the release.
+    let direct = [vec![text("1")], vec![key(Key::Enter, true, Modifiers::NONE)], vec![commit("語")]];
     let pasted = [vec![Event::Paste("12".into())], press(Key::Enter), vec![Event::Paste("30".into())]];
     for kind in KINDS {
-        check(kind, 0, &composed, ["日本", "語", ""]);
-        check(kind, 0, &pasted, ["12", "30", ""]);
+        for opens_after in [0, 1] {
+            check(kind, opens_after, &composed, ["日本", "語", ""]);
+            check(kind, opens_after, &direct, ["1", "語", ""]);
+            check(kind, opens_after, &pasted, ["12", "30", ""]);
+        }
     }
 }
 
 /// Ctrl+F while a text is open: the search field gets the keyboard `opens_after` frames after the one that shows it.
-fn searched(opens_after: u32, per_frame: usize, repaired: bool) -> (String, String) {
+fn searched(opens_after: u32, per_frame: usize, what: &[Vec<Event>], repaired: bool) -> (String, String) {
     let ctx = Context::default();
     let (slide, search) = (Id::unique("slide"), Id::unique("search"));
     let (mut slide_text, mut search_text, mut open) = (String::new(), String::new(), None::<u32>);
@@ -348,7 +452,7 @@ fn searched(opens_after: u32, per_frame: usize, repaired: bool) -> (String, Stri
     };
     (0..3).for_each(|i| frame(Vec::new(), i == 0));
     let find = vec![Event::ModifiersChanged(Modifiers::CTRL), key(Key::F, true, Modifiers::CTRL), key(Key::F, false, Modifiers::CTRL)];
-    let strokes = [typed("ab", false), vec![find, vec![Event::ModifiersChanged(Modifiers::NONE)]], typed("needle", false)].concat();
+    let strokes = [typed("ab", false), vec![find, vec![Event::ModifiersChanged(Modifiers::NONE)]], what.to_vec()].concat();
     strokes.chunks(per_frame).for_each(|s| frame(s.concat(), false));
     (0..40).for_each(|_| frame(Vec::new(), false));
     (slide_text, search_text)
@@ -357,20 +461,24 @@ fn searched(opens_after: u32, per_frame: usize, repaired: bool) -> (String, Stri
 #[test]
 fn what_follows_ctrl_f_goes_into_the_search() {
     let expected = ("ab".to_owned(), "needle".to_owned());
-    for opens_after in [0, 1] {
-        for per_frame in [1, 2, 3, 5, 100] {
-            assert_eq!(searched(opens_after, per_frame, true), expected, "opens after {opens_after}, {per_frame} in a frame");
+    let paste = vec![Event::ModifiersChanged(Modifiers::CTRL), key(Key::V, true, Modifiers::CTRL), Event::Paste("needle".into())];
+    for what in [typed("needle", false), vec![vec![Event::Paste("needle".into())]], vec![paste]] {
+        for opens_after in [0, 1] {
+            for per_frame in [1, 2, 3, 5, 100] {
+                assert_eq!(searched(opens_after, per_frame, &what, true), expected, "opens after {opens_after}, {per_frame} in a frame");
+            }
+            assert_ne!(searched(opens_after, 100, &what, false), expected, "the test does not see the fault");
         }
-        assert_ne!(searched(opens_after, 100, false), expected, "the test does not see the fault");
     }
 }
 
 #[test]
 fn an_editing_shortcut_delays_nothing() {
     let mut keys = Keystrokes::default();
-    for (pass, event) in [key(Key::A, true, Modifiers::CTRL), text("x"), key(Key::Backspace, true, Modifiers::NONE), text("y")].into_iter().enumerate() {
+    let events = [key(Key::A, true, Modifiers::CTRL), text("x"), key(Key::Backspace, true, Modifiers::NONE), text("y")];
+    for (pass, event) in events.into_iter().enumerate() {
         let mut raw = vec![event.clone()];
-        assert!(!keys.split(&mut raw, Place::Field, false, pass as u64));
+        assert!(!split(&mut keys, &mut raw, Place::Field, false, pass as u64));
         assert_eq!(raw, [event]);
     }
 }
