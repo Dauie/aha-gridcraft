@@ -4,6 +4,7 @@ use egui::{Context, Event, Key, Modifiers, PointerButton, RawInput, Rect, pos2, 
 use gridcraft_engine::Session;
 use gridcraft_engine::core::CellRef;
 use gridcraft_ui_egui::SheetApp;
+use serde_json::json;
 
 fn frame(ctx: &Context, app: &mut SheetApp, events: Vec<Event>) {
     let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0))), events, ..Default::default() };
@@ -61,9 +62,16 @@ fn typed(text: &str, text_first: bool) -> Vec<Vec<Event>> {
         .collect()
 }
 
-/// What `cells` hold after typing `text` from A1 with `per_frame` keystrokes in each frame.
+/// What `cells` hold after typing `text` from A1 with `per_frame` keystrokes in each frame. A text with
+/// spaces is typed on a sheet whose A1:A3 are unchecked checkboxes.
 fn cells_after(text: &str, per_frame: usize, text_first: bool, cells: &[&str]) -> Vec<String> {
     let (ctx, mut app) = started();
+    if text.contains(' ') {
+        app.run("range.setValues", json!({"range": "A1:A3", "values": [[false], [false], [false]]})).unwrap();
+        app.run("insert.checkbox", json!({"range": "A1:A3"})).unwrap();
+        app.run("selection.set", json!({"range": "A1"})).unwrap();
+        frame(&ctx, &mut app, Vec::new());
+    }
     for strokes in typed(text, text_first).chunks(per_frame) {
         frame(&ctx, &mut app, strokes.concat());
     }
@@ -104,6 +112,11 @@ fn single_letters_with_an_arrow_or_tab_right_after_each() {
 #[test]
 fn backspace_takes_back_the_letter_before_it() {
     check("129<<34\n5<67\n", &[("A1", "134"), ("A2", "67")]);
+}
+
+#[test]
+fn a_space_toggles_each_checkbox_and_never_writes_over_it() {
+    check(" \n  \n \n7\n", &[("A1", "TRUE"), ("A2", "FALSE"), ("A3", "TRUE"), ("A4", "7")]);
 }
 
 #[test]
