@@ -22,8 +22,9 @@ pub(super) fn about(ui: &mut egui::Ui, d: &mut Dialog) {
             }
             ui.add_space(4.0);
             ui.label("A clean-room, open-source, Rust-native spreadsheet. An independent Aha Studio fork of GridCraft.");
-            ui.hyperlink_to("getartcraft.com/apps/gridcraft", "https://getartcraft.com/apps/gridcraft");
-            ui.hyperlink_to("Join the ArtCraft Discord", "https://discord.gg/artcraft");
+            ui.label("MIT OR Apache-2.0. © ArtCraft Team and the GridCraft contributors.");
+            ui.hyperlink_to("Original GridCraft website", "https://getartcraft.com/apps/gridcraft");
+            ui.hyperlink_to("Original GridCraft source", "https://github.com/storytold/gridcraft");
         }
     }
 }

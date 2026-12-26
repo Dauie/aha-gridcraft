@@ -513,7 +513,7 @@ fn string_elements_nothing_reads_are_named() {
     let (_, rep) = read_sst(sst_with(2, Some("hello"), 0, 0, 0));
     assert!(
         rep.warnings
-            .contains(&"shared strings: 2 element(s) GridCraft does not read (unknown elements) were left out and will not be saved".to_string()),
+            .contains(&"shared strings: 2 element(s) Aha Lattice does not read (unknown elements) were left out and will not be saved".to_string()),
         "{:?}",
         rep.warnings
     );

@@ -567,7 +567,7 @@ impl Default for Prefs {
         Prefs {
             enter_direction: "down".into(),
             autocomplete: true,
-            user_name: "GridCraft User".into(),
+            user_name: "Aha Lattice User".into(),
             default_font: gridcraft_model::DEFAULT_FONT.into(),
             default_font_size: gridcraft_model::DEFAULT_FONT_SIZE,
             default_zoom: 100,
@@ -835,6 +835,13 @@ impl Session {
     /// Where the open workbook with this [`DocState::uid`] is in [`Session::documents`].
     pub fn document_index(&self, uid: u64) -> Option<usize> {
         self.docs.iter().position(|d| d.uid == uid)
+    }
+    /// `workbook`, an earlier state of document `uid`, has been stored outside the engine: the document
+    /// counts as saved unless it changed since.
+    pub fn mark_saved(&mut self, uid: u64, workbook: Arc<Workbook>) {
+        if let Some(d) = self.docs.iter_mut().find(|d| d.uid == uid) {
+            d.saved = workbook;
+        }
     }
     pub fn active_mut(&mut self) -> Option<&mut DocState> {
         self.docs.get_mut(self.active)

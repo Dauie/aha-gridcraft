@@ -157,7 +157,7 @@ impl SheetApp {
         // The question stays in its window, so its workbook is the active one; should another be,
         // nothing is saved that the user wasn't asked about.
         if self.session.active().map(|d| d.uid) != Some(pending.doc) {
-            self.message = Some(("GridCraft".into(), "The workbook this question was about is no longer in front, so nothing was saved.".into()));
+            self.message = Some(("Aha Lattice".into(), "The workbook this question was about is no longer in front, so nothing was saved.".into()));
             return true;
         }
         match answer {
@@ -187,7 +187,7 @@ impl SheetApp {
                     }
                 } else {
                     self.message =
-                        Some(("GridCraft".into(), "Saving under another name needs a file picker, which this window doesn't have.".into()));
+                        Some(("Aha Lattice".into(), "Saving under another name needs a file picker, which this window doesn't have.".into()));
                     return false;
                 }
             }
@@ -199,15 +199,45 @@ impl SheetApp {
     pub(super) fn download_workbook(&mut self, format: &str, save_as: bool) {
         match self.run("file.saveBytes", json!({"format": format})) {
             Ok(r) => {
+                let name = r.get("name").and_then(Json::as_str).unwrap_or("Book.xlsx");
                 let deliver = self.services.host_save_as.as_ref().filter(|_| save_as).or(self.services.download.as_ref());
                 if let Some(deliver) = deliver
                     && let Some(b) = r.get("base64").and_then(Json::as_str).and_then(gridcraft_engine::io::base64_decode)
                 {
-                    deliver(r.get("name").and_then(Json::as_str).unwrap_or("Book.xlsx"), &b);
+                    // CSV and web page files are copies. The other two hold the workbook.
+                    if matches!(format, "xlsx" | "json")
+                        && self.services.download_results.is_some()
+                        && let Some(d) = self.session.active()
+                    {
+                        self.handed_over.push((name.to_owned(), d.uid, d.wb.clone()));
+                    }
+                    deliver(name, &b);
                 }
+                self.take_download_results();
             }
             Err(e) => self.alert(e),
         }
+    }
+
+    /// Marks each workbook whose download the browser stored as saved, as it was when it was handed over:
+    /// later changes, and a cancelled or failed download, leave it unsaved. A plain download reports back at
+    /// once, a save dialog when the person has answered it.
+    pub fn take_download_results(&mut self) {
+        let Some(results) = &self.services.download_results else { return };
+        let results = std::mem::take(&mut *results.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        for (name, stored) in results {
+            // Not in the list: a copy, which never counts as saving the workbook.
+            let Some(at) = self.handed_over.iter().position(|(file, ..)| *file == name) else { continue };
+            let (_, uid, workbook) = self.handed_over.remove(at);
+            if stored {
+                self.session.mark_saved(uid, workbook);
+            }
+        }
+    }
+
+    /// Whether leaving now would lose something: an unsaved workbook, or text still being typed.
+    pub fn has_unsaved_work(&self) -> bool {
+        self.editor.is_some() || self.text_box_editor.is_some() || self.session.documents().iter().any(|d| d.is_dirty())
     }
 
     /// Quit (the macOS app menu, ⌘Q): commits every window's cell draft as Enter would, lets the
@@ -247,6 +277,63 @@ impl SheetApp {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// A workbook as the browser shell runs it: downloads are kept, and the test plays the browser's answer.
+    fn browser_app() -> (SheetApp, crate::DownloadResults, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let (results, files) = (crate::DownloadResults::default(), std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+        let sink = files.clone();
+        let services = crate::Services {
+            download: Some(Box::new(move |name, _| sink.lock().unwrap().push(name.to_owned()))),
+            download_results: Some(results.clone()),
+            ..Default::default()
+        };
+        let mut session = gridcraft_engine::Session::new();
+        session.new_workbook();
+        (SheetApp::new(session, services), results, files)
+    }
+
+    #[test]
+    fn a_download_saves_the_workbook_only_once_the_browser_stored_it() {
+        let (mut app, results, files) = browser_app();
+        app.run("cell.set", json!({"cell": "A1", "value": "7"})).unwrap();
+        assert!(app.has_unsaved_work());
+        // The person closes the browser's save dialog without saving.
+        app.download_workbook("xlsx", false);
+        let name = files.lock().unwrap().last().unwrap().clone();
+        assert!(app.has_unsaved_work(), "nothing is known about the file yet");
+        results.lock().unwrap().push((name.clone(), false));
+        app.take_download_results();
+        assert!(app.has_unsaved_work(), "a cancelled save leaves the workbook unsaved");
+        // A copy in another format is not the workbook, even when it is stored.
+        app.download_workbook("csv", false);
+        let copy = files.lock().unwrap().last().unwrap().clone();
+        results.lock().unwrap().push((copy, true));
+        app.take_download_results();
+        assert!(app.has_unsaved_work());
+        // Stored, but changed while the dialog was open: the change is still unsaved.
+        app.download_workbook("xlsx", false);
+        app.run("cell.set", json!({"cell": "A2", "value": "8"})).unwrap();
+        results.lock().unwrap().push((name.clone(), true));
+        app.take_download_results();
+        assert!(app.has_unsaved_work());
+        app.download_workbook("xlsx", false);
+        results.lock().unwrap().push((name, true));
+        app.take_download_results();
+        assert!(!app.has_unsaved_work());
+    }
+
+    /// File › Close, then Save: a browser that takes the download at once lets the workbook close.
+    #[test]
+    fn closing_with_save_closes_a_workbook_the_browser_stored() {
+        let (mut app, results, _) = browser_app();
+        let stored = results.clone();
+        app.services.download = Some(Box::new(move |name, _| stored.lock().unwrap().push((name.to_owned(), true))));
+        app.run("cell.set", json!({"cell": "A1", "value": "7"})).unwrap();
+        let open = app.session.documents().len();
+        let ctx = egui::Context::default();
+        app.save_then(SaveRequest::Download { save_as: false }, AfterSave { close: true, quit: false }, &ctx);
+        assert_eq!(app.session.documents().len(), open - 1);
+    }
 
     /// Save Anyway answers for the workbook that asked: with another one active, nothing is
     /// written and nothing is agreed to for it.

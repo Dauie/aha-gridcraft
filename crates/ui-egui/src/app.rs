@@ -93,6 +93,7 @@ impl SheetApp {
             clipboard_text_at_copy: None,
             cut_text: None,
             accepted_losses: Default::default(),
+            handed_over: Vec::new(),
             held_losses: Default::default(),
             after_save: None,
             tab_run: None,

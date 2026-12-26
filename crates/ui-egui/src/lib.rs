@@ -12,6 +12,9 @@
 pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
     icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.gridcraft.png")),
     accent: Some([0x1f, 0x9d, 0x55]),
+    name: "Aha Lattice",
+    // Only this fork's own releases, never the original project's.
+    repo: "Dauie/aha-gridcraft",
     ..craft_update::suite::GRIDCRAFT
 };
 
@@ -91,7 +94,7 @@ mod services;
 mod state;
 
 pub use clock::{monotonic_ms, now_ms};
-pub use services::{Chrome, Inbox, Services};
+pub use services::{Chrome, DownloadResults, Inbox, Services};
 pub use state::{NoticeKind, OpenWindow, SaveAnswer, SaveLossAnswer, SheetView};
 pub mod desktop_theme;
 
@@ -376,6 +379,9 @@ pub struct SheetApp {
     cut_text: Option<String>,
     /// Save losses the user said yes to, per document uid: saving asks again only about others.
     accepted_losses: std::collections::HashMap<u64, gridcraft_engine::cmd::file::SaveLosses>,
+    /// Workbooks given to the browser as a download that has not reported back yet: file name, document uid
+    /// and the workbook as it was (`take_download_results`).
+    handed_over: Vec<(String, u64, std::sync::Arc<gridcraft_engine::model::Workbook>)>,
     /// The losses AutoSave last held back for, per document uid, so it says so once.
     held_losses: std::collections::HashMap<u64, gridcraft_engine::cmd::file::SaveLosses>,
     /// What follows the save being run, until a question holds that save back and takes it along.
