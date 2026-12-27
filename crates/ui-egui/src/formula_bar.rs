@@ -496,6 +496,8 @@ fn take_python_shortcut(i: &mut egui::InputState) -> bool {
 enum PythonKey {
     /// Ctrl+Enter (Cmd+Enter on macOS): put the code in the cell.
     Commit,
+    /// Ctrl+S (Cmd+S on macOS): enter the code and save the workbook.
+    Save,
     /// Esc: cancel the edit.
     Cancel,
     /// Ctrl+Alt+Shift+P: leave Python mode.
@@ -508,6 +510,7 @@ fn python_key(ev: &egui::Event) -> Option<PythonKey> {
             Some(PythonKey::Commit)
         }
         egui::Event::Key { key: Key::Escape, pressed: true, .. } => Some(PythonKey::Cancel),
+        _ if is_cell_save(ev) => Some(PythonKey::Save),
         _ if is_python_shortcut(ev) => Some(PythonKey::Leave),
         _ => None,
     }
@@ -658,7 +661,7 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
         // with the focus: until then, an arrow right after the first letter would take the focus to another widget.
         ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
     }
-    let EditorKeyOutcome { action, arrow, cancel, to_python } = editor_shortcuts(app, ui, id, &mut ed, mine, has_focus);
+    let EditorKeyOutcome { action, arrow, cancel, to_python, save } = editor_shortcuts(app, ui, id, &mut ed, mine, has_focus);
     // The text widget.
     let refs = formula_refs(&ed.text);
     let t = Tokens::get(ui.ctx());
@@ -803,6 +806,8 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
     app.editor = Some(ed);
     if cancel {
         app.cancel_edit();
+    } else if save {
+        save_cell_edit(app);
     } else if let Some((dr, dc, array, fill)) = action {
         if arrow {
             app.commit_edit_arrow(dr, dc);
@@ -813,12 +818,28 @@ pub fn editor_widget(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, font: 
     EditorInfo { lines, caret }
 }
 
+fn is_cell_save(event: &egui::Event) -> bool {
+    matches!(event, egui::Event::Key { key: Key::S, pressed: true, modifiers: m, .. } if m.command && !m.shift && !m.alt)
+}
+
+fn save_cell_edit(app: &mut SheetApp) {
+    // Accept the same cell value as Enter (including a highlighted list item), without moving.
+    if let Some(ed) = &mut app.editor {
+        ed.list_accept = true;
+    }
+    // A failed entry already put up its normal error and kept the draft; do not start a save.
+    if app.commit_edit(0, 0, false, false) {
+        app.run_or_alert("file.save", json!({}));
+    }
+}
+
 type EditorAction = (i64, i64, bool, bool);
 
 struct EditorKeyOutcome {
     action: Option<EditorAction>,
     arrow: bool,
     cancel: bool,
+    save: bool,
     /// Ctrl+Alt+Shift+P, or `=PY` then Tab: the edit turns into Python code.
     to_python: bool,
 }
@@ -831,11 +852,21 @@ fn editor_shortcuts(
     mine: bool,
     has_focus: bool,
 ) -> EditorKeyOutcome {
-    let mut outcome = EditorKeyOutcome { action: None, arrow: false, cancel: false, to_python: false };
+    let mut outcome = EditorKeyOutcome { action: None, arrow: false, cancel: false, to_python: false, save: false };
     // A message or dialog owns Enter and Escape until it closes.
     if !has_focus || !mine || app.message.is_some() || app.dialog.is_some() {
         return outcome;
     }
+    // Consume the shortcut here, but save only after the widget applies this frame's text.
+    outcome.save = ui.input_mut(|i| {
+        let mut pressed = false;
+        i.events.retain(|event| {
+            let save = is_cell_save(event);
+            pressed |= save;
+            !save
+        });
+        pressed
+    });
     // Ctrl+Alt+Shift+P turns the edit into Python code.
     outcome.to_python = ui.input_mut(take_python_shortcut);
     let (action, cancel, py_trigger) = editor_confirm_keys(ui, ed);
@@ -1068,6 +1099,7 @@ fn python_editor(app: &mut SheetApp, ui: &mut egui::Ui, id: egui::Id, width: f32
         Some(PythonKey::Commit) => {
             app.commit_python_edit();
         }
+        Some(PythonKey::Save) => save_cell_edit(app),
         Some(PythonKey::Cancel) => app.cancel_edit(),
         Some(PythonKey::Leave) => app.toggle_python_mode(),
         None => {}

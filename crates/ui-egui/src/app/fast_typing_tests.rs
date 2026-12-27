@@ -43,7 +43,11 @@ impl Window {
 }
 
 fn key(key: Key) -> Vec<Event> {
-    [true, false].map(|pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }).to_vec()
+    chord(key, Modifiers::NONE)
+}
+
+fn chord(key: Key, modifiers: Modifiers) -> Vec<Event> {
+    [true, false].map(|pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }).to_vec()
 }
 
 fn assert_typed_cell_committed(window: &Window, to: &str) {
@@ -86,6 +90,48 @@ fn tab_commits_an_established_cell_editor_in_its_input_frame() {
 #[test]
 fn return_commits_the_newly_focused_cell_without_an_idle_frame() {
     commit_a_focused_cell_in_one_frame(Key::Enter, "A2", 1);
+}
+
+#[test]
+fn ctrl_s_saves_the_open_cell_or_shows_the_same_error_as_enter() {
+    use std::sync::{Arc, Mutex};
+
+    let save = || chord(Key::S, Modifiers::CTRL | Modifiers::COMMAND);
+    let record = |window: &mut Window| {
+        let writes = Arc::new(Mutex::new(Vec::<crate::BrowserWrite>::new()));
+        let sink = Arc::clone(&writes);
+        window.app.services.write_browser = Some(Box::new(move |write| sink.lock().unwrap().push(write)));
+        writes
+    };
+    let mut window = Window::open();
+    let writes = record(&mut window);
+    window.frame(vec![Event::Text("typed".into())]);
+    window.frame(vec![]);
+    assert_eq!(window.app.editor.as_ref().map(|ed| ed.text.as_str()), Some("typed"));
+    assert_eq!(window.ctx.memory(|m| m.focused()), Some(egui::Id::unique("gridcraft.cell_editor")));
+    assert_eq!(window.frame(save()), [Key::S], "the hook delivered Ctrl+S");
+    let requests = writes.lock().unwrap();
+    assert_eq!(requests.len(), 1, "Ctrl+S must save while the cell is still being edited");
+    let (saved, _) = gridcraft_xlsx::read_xlsx(&requests[0].bytes).unwrap();
+    assert_eq!(saved.active().unwrap().value(CellRef::new(0, 0)), gridcraft_engine::core::Value::text("typed"));
+    assert_typed_cell_committed(&window, "A1");
+
+    let invalid_formula = || {
+        let mut window = Window::open();
+        window.app.begin_edit(Some("=1+*2".into()), false);
+        window.frame(vec![]);
+        window.frame(vec![]);
+        window
+    };
+    let mut enter = invalid_formula();
+    enter.frame(key(Key::Enter));
+    let expected = enter.app.message.expect("Enter rejects the invalid formula");
+    let mut rejected = invalid_formula();
+    let writes = record(&mut rejected);
+    assert_eq!(rejected.frame(save()), [Key::S]);
+    assert_eq!(rejected.app.message.as_ref(), Some(&expected));
+    assert_eq!(rejected.app.editor.as_ref().map(|ed| ed.text.as_str()), Some("=1+*2"));
+    assert!(writes.lock().unwrap().is_empty(), "a refused draft does not start any write");
 }
 
 #[test]
