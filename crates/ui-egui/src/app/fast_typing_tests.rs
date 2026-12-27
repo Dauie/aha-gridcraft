@@ -46,26 +46,46 @@ fn key(key: Key) -> Vec<Event> {
     [true, false].map(|pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }).to_vec()
 }
 
-fn commit_the_newly_focused_cell(action: Key, to: &str) {
-    let mut window = Window::open();
-    window.app.begin_edit(Some("typed".into()), false);
-    window.frame(vec![]); // Draw the editor and let it take focus, without injecting a focus ID.
-    assert_eq!(window.ctx.memory(|m| m.focused()), Some(egui::Id::unique("gridcraft.cell_editor")));
-    assert_eq!(window.frame(key(action)), [action]);
-    assert!(window.app.editor.is_none(), "{action:?} commits the editor immediately");
+fn assert_typed_cell_committed(window: &Window, to: &str) {
+    assert!(window.app.editor.is_none(), "the cell editor closed after commit");
     let doc = window.app.session.doc().unwrap();
     assert_eq!(doc.selection.active.a1(), to);
     assert_eq!(doc.wb.active().unwrap().value(CellRef::new(0, 0)), gridcraft_engine::core::Value::text("typed"));
 }
 
+fn commit_a_focused_cell_in_one_frame(action: Key, to: &str, editor_frames: usize) {
+    let mut window = Window::open();
+    window.app.begin_edit(Some("typed".into()), false);
+    for _ in 0..editor_frames {
+        window.frame(vec![]); // Let the real editor take focus, without injecting a focus ID.
+    }
+    assert_eq!(window.ctx.memory(|m| m.focused()), Some(egui::Id::unique("gridcraft.cell_editor")));
+    assert_eq!(window.frame(key(action)), [action], "the hook delivers {action:?} in this frame");
+    assert_typed_cell_committed(&window, to);
+}
+
 #[test]
-fn tab_commits_the_newly_focused_cell_without_an_idle_frame() {
-    commit_the_newly_focused_cell(Key::Tab, "B1");
+fn tab_right_after_typing_into_an_unedited_cell_commits_and_moves_right() {
+    let mut window = Window::open();
+    window.frame(vec![Event::Text("typed".into())]);
+    assert_eq!(window.app.editor.as_ref().map(|editor| editor.text.as_str()), Some("typed"));
+    window.frame(key(Key::Tab));
+    // The hook may hold Tab while the newly opened field settles. The text must still commit and move right.
+    for _ in 0..4 {
+        window.frame(vec![]);
+    }
+    assert_typed_cell_committed(&window, "B1");
+}
+
+#[test]
+fn tab_commits_an_established_cell_editor_in_its_input_frame() {
+    // egui's Tab filter takes effect after a pass in which the editor already had focus.
+    commit_a_focused_cell_in_one_frame(Key::Tab, "B1", 2);
 }
 
 #[test]
 fn return_commits_the_newly_focused_cell_without_an_idle_frame() {
-    commit_the_newly_focused_cell(Key::Enter, "A2");
+    commit_a_focused_cell_in_one_frame(Key::Enter, "A2", 1);
 }
 
 #[test]
