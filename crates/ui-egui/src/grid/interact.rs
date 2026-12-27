@@ -243,6 +243,10 @@ pub(super) fn interact(
     // Press: choose the interaction mode before pointer movement is applied.
     if resp.drag_started() || (primary_clicked && app.grid.drag == Drag::None) {
         handle_press(app, &input);
+        if primary_clicked {
+            // A key typed right after the click can come in the same frame. It goes to the cell just selected.
+            keyboard(app, &ctx, resp, geo, sh);
+        }
         return;
     }
 
