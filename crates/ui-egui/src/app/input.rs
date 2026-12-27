@@ -43,3 +43,7 @@ impl SheetApp {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "fast_typing_tests.rs"]
+mod tests;
