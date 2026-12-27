@@ -33,10 +33,11 @@ impl Window {
             _ => None,
         }).collect();
         self.app.before_input(&self.ctx);
-        let _ = self.ctx.run_ui(raw, |ui| {
+        let mut out = self.ctx.run_ui(raw, |ui| {
             self.app.logic(ui.ctx());
             self.app.ui(ui);
         });
+        out.textures_delta.clear();
         delivered
     }
 }
