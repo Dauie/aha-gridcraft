@@ -15,31 +15,9 @@ Generated-in-code art is original and has no file to list: the UI icon set (`cra
 | `Exit` label in the interface catalogs (translation data, no separate file) | [Craft i18n translators](https://github.com/storytold/craft-i18n/blob/5b5958faedbf7a4ea240511d67cdfad45fde2e30/ATTRIBUTION.md) | [Shared catalogs at `5b5958fa`](https://github.com/storytold/craft-i18n/tree/5b5958faedbf7a4ea240511d67cdfad45fde2e30/locales) and the [Romanian PhotoCraft catalog](https://github.com/storytold/craft-i18n/blob/5b5958faedbf7a4ea240511d67cdfad45fde2e30/locales/ro/photocraft.tsv) | MIT OR Apache-2.0 | Uses 17 common entries and the Romanian whole-app Exit entry. |
 | Regional format data in `crates/core/src/region.rs` (data, no file of its own) | Unicode, Inc. (Unicode CLDR) | [cldr-json](https://github.com/unicode-org/cldr-json) (`cldr-numbers-full`, `cldr-dates-full`) and ICU's CLDR 48 data | Unicode License v3 (`Unicode-3.0`; full text in `NOTICE`) | Separators, month and weekday names, AM/PM words, currency symbols and date order of the built-in regions. No CLDR file is copied into this repository. |
 | Polish formula function names in `crates/formula/src/input/pl.rs` (data, no file of its own) | PhpSpreadsheet Authors | [PhpSpreadsheet `locale/pl/functions`](https://github.com/PHPOffice/PhpSpreadsheet/blob/master/src/PhpSpreadsheet/Calculation/locale/pl/functions) | MIT (Copyright (c) 2019-2026 PhpSpreadsheet Authors; full upstream text in `NOTICE`) | The English-to-Polish function name table (`FUNCTIONS`). Names not in that table come from Microsoft's pl-pl support pages and #1678's Excel for the web observation. No PhpSpreadsheet file is copied into this repository. |
-| `docs/brand/artcraft-logo.svg` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms (`docs/brand/LICENSE-brand.txt`) | Trademark, not open source |
-| `docs/brand/artcraft-logo.png` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms | Trademark |
-| `docs/brand/artcraft-logo-white.svg` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms | Trademark |
-| `docs/brand/artcraft-logo-white.png` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms | Trademark |
-| `docs/brand/artcraft-mark.svg` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms | Trademark |
-| `docs/brand/artcraft-mark.png` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms | Trademark |
-| `docs/brand/artcraft-mark-black.svg` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms | Trademark |
-| `docs/brand/artcraft-mark-black.png` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms | Trademark |
 | `docs/brand/LICENSE-brand.txt` | (licence text) | project | — | |
-| `assets/app-icon/gridcraft.svg` | GridCraft contributors | original (hand-written SVG; `packaging/icons.sh`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | PLACEHOLDER app icon (ledger page); replaced by the owner's creature art later |
 | `packaging/macos/dmg/background.svg` | @XusBadia | original (hand-written SVG, derived from the GridCraft app icon `assets/app-icon/gridcraft.svg`, referenced via `<image>`, not copied; text is outlined glyph paths; `packaging/macos/dmg/generate.py` renders it to `background.tiff`) | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | GridCraft macOS DMG window background for the Finder window; added 2026-10-08 |
 | `packaging/macos/dmg/background.tiff` | @XusBadia | Rendered from `packaging/macos/dmg/background.svg` by `packaging/macos/dmg/generate.py` | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | 1x + 2x HiDPI TIFF for the macOS DMG window; includes the app icon (see its row) and LittleCMS's built-in sRGB profile ("No copyright, use freely") |
-| `assets/app-icon/gridcraft-1024.png` | GridCraft contributors | original (hand-written SVG; `packaging/icons.sh`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Placeholder icon, rendered from gridcraft.svg |
-| `assets/app-icon/gridcraft-macos-512.png` | GridCraft contributors | original (hand-written SVG; `packaging/icons.sh`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Placeholder icon, macOS grid render |
-| `assets/app-icon/gridcraft.icns` | GridCraft contributors | original (hand-written SVG; `packaging/icons.sh`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Placeholder icon, macOS bundle icon |
-| `assets/app-icon/gridcraft.ico` | GridCraft contributors | original (hand-written SVG; `packaging/icons.sh`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Placeholder icon, Windows exe icon |
-| `assets/app-icon/hicolor/16x16/apps/ai.storyteller.gridcraft.png` | GridCraft contributors | original (hand-written SVG; `packaging/icons.sh`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Placeholder icon, Linux hicolor render |
-| `assets/app-icon/hicolor/24x24/apps/ai.storyteller.gridcraft.png` | GridCraft contributors | original (hand-written SVG; `packaging/icons.sh`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Placeholder icon, Linux hicolor render |
-| `assets/app-icon/hicolor/32x32/apps/ai.storyteller.gridcraft.png` | GridCraft contributors | original (hand-written SVG; `packaging/icons.sh`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Placeholder icon, Linux hicolor render |
-| `assets/app-icon/hicolor/48x48/apps/ai.storyteller.gridcraft.png` | GridCraft contributors | original (hand-written SVG; `packaging/icons.sh`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Placeholder icon, Linux hicolor render |
-| `assets/app-icon/hicolor/64x64/apps/ai.storyteller.gridcraft.png` | GridCraft contributors | original (hand-written SVG; `packaging/icons.sh`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Placeholder icon, Linux hicolor render |
-| `assets/app-icon/hicolor/128x128/apps/ai.storyteller.gridcraft.png` | GridCraft contributors | original (hand-written SVG; `packaging/icons.sh`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Placeholder icon, Linux hicolor render |
-| `assets/app-icon/hicolor/256x256/apps/ai.storyteller.gridcraft.png` | GridCraft contributors | original (hand-written SVG; `packaging/icons.sh`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Placeholder icon, Linux hicolor render |
-| `assets/app-icon/hicolor/512x512/apps/ai.storyteller.gridcraft.png` | GridCraft contributors | original (hand-written SVG; `packaging/icons.sh`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Placeholder icon, Linux hicolor render |
-| `assets/app-icon/hicolor/scalable/apps/ai.storyteller.gridcraft.svg` | GridCraft contributors | original (hand-written SVG; `packaging/icons.sh`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Placeholder icon, copy of gridcraft.svg |
 | `assets/app-icon/gridcraft-nightly.svg` | GridCraft contributors | original (the stable placeholder artwork with only its field colour deepened; `packaging/nightly-icons.py`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Nightly (nightly-v1) icon master |
 | `assets/app-icon/gridcraft-nightly.png` | GridCraft contributors | original (rendered from `gridcraft-nightly.svg`; `packaging/nightly-icons.py`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Nightly icon, 256 px (Linux tar and runtime window icon) |
 | `assets/app-icon/gridcraft-nightly-1024.png` | GridCraft contributors | original (rendered from `gridcraft-nightly.svg` on the 824/1024 Mac grid; `packaging/nightly-icons.py`) | MIT OR Apache-2.0 (`assets/app-icon/LICENSE.txt`) | Nightly icon, padded Mac master |
@@ -59,3 +37,81 @@ Generated-in-code art is original and has no file to list: the UI icon set (`cra
 | Unicode values of the Symbol encoding in `crates/pdf/src/symbol.rs` (the code-to-character map; numbers only, no file copied) | Unicode, Inc. | `symbol.txt`, "Adobe Symbol Encoding to Unicode", table version 1.0 (2011-07-12), at unicode.org/Public/MAPPINGS/VENDORS/ADOBE/ | Unicode, Inc.'s notice in the file: "Unicode, Inc. hereby grants the right to freely use the information supplied in this file in the creation of products supporting the Unicode Standard, and to make copies of this file in any form for internal or external distribution as long as this notice remains attached." The file is provided as-is, without warranties | Separate from Adobe's Core 14 notice (previous row), which covers the character codes and widths; the Unicode values come from this table |
 
 Arabic PDF text uses Noto Sans Arabic from the optional [craft-fonts build input](https://github.com/storytold/craft-fonts), pinned by the release workflow. Author: The Noto Project Authors. Licence: SIL Open Font License 1.1. Native unbundled export uses an installed Noto Sans Arabic face. No new asset file is committed.
+
+## Aha Lattice — replacement artwork
+
+Only the files below have been replaced. Earlier descriptions of their drawing, rendering and licences apply to the upstream revisions, not to these bytes. Other authors, Nightly variants, screenshots and their grants are unchanged. No trademark rights are granted.
+
+| Path | Title | Author | Source | Licence | Used for |
+|---|---|---|---|---|---|
+| `assets/app-icon/gridcraft-1024.png` | Aha Lattice application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/gridcraft-macos-512.png` | Aha Lattice application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/gridcraft.icns` | Aha Lattice application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/gridcraft.ico` | Aha Lattice application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/gridcraft.svg` | Aha Lattice application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/128x128/apps/ai.storyteller.gridcraft.png` | Aha Lattice application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/16x16/apps/ai.storyteller.gridcraft.png` | Aha Lattice application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/24x24/apps/ai.storyteller.gridcraft.png` | Aha Lattice application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/256x256/apps/ai.storyteller.gridcraft.png` | Aha Lattice application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/32x32/apps/ai.storyteller.gridcraft.png` | Aha Lattice application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/48x48/apps/ai.storyteller.gridcraft.png` | Aha Lattice application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/512x512/apps/ai.storyteller.gridcraft.png` | Aha Lattice application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/64x64/apps/ai.storyteller.gridcraft.png` | Aha Lattice application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `assets/app-icon/hicolor/scalable/apps/ai.storyteller.gridcraft.svg` | Aha Lattice application icon | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | Application artwork |
+| `docs/brand/aha-lattice-logo-white.png` | Aha Lattice wordmark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+| `docs/brand/aha-lattice-logo-white.svg` | Aha Lattice wordmark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+| `docs/brand/aha-lattice-logo.png` | Aha Lattice wordmark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+| `docs/brand/aha-lattice-logo.svg` | Aha Lattice wordmark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+| `docs/brand/aha-lattice-mark-black.png` | Aha Lattice mark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+| `docs/brand/aha-lattice-mark-black.svg` | Aha Lattice mark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+| `docs/brand/aha-lattice-mark.png` | Aha Lattice mark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+| `docs/brand/aha-lattice-mark.svg` | Aha Lattice mark | Aha Studio contributors | Original work | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | About and documentation |
+
+### Upstream history (not the current artwork)
+
+At 75bd528a468fd42a1ad2855fd82a1d691c35bcec the following entries applied. Directory entries still cover any untouched files.
+
+> docs/brand/artcraft-logo.svg · ArtCraft Team · ArtCraft brand kit · ArtCraft brand terms (docs/brand/LICENSE-brand.txt) · Trademark, not open source
+>
+> docs/brand/artcraft-logo.png · ArtCraft Team · ArtCraft brand kit · ArtCraft brand terms · Trademark
+>
+> docs/brand/artcraft-logo-white.svg · ArtCraft Team · ArtCraft brand kit · ArtCraft brand terms · Trademark
+>
+> docs/brand/artcraft-logo-white.png · ArtCraft Team · ArtCraft brand kit · ArtCraft brand terms · Trademark
+>
+> docs/brand/artcraft-mark.svg · ArtCraft Team · ArtCraft brand kit · ArtCraft brand terms · Trademark
+>
+> docs/brand/artcraft-mark.png · ArtCraft Team · ArtCraft brand kit · ArtCraft brand terms · Trademark
+>
+> docs/brand/artcraft-mark-black.svg · ArtCraft Team · ArtCraft brand kit · ArtCraft brand terms · Trademark
+>
+> docs/brand/artcraft-mark-black.png · ArtCraft Team · ArtCraft brand kit · ArtCraft brand terms · Trademark
+>
+> assets/app-icon/gridcraft.svg · GridCraft contributors · original (hand-written SVG; packaging/icons.sh) · MIT OR Apache-2.0 (assets/app-icon/LICENSE.txt) · PLACEHOLDER app icon (ledger page); replaced by the owner's creature art later
+>
+> assets/app-icon/gridcraft-1024.png · GridCraft contributors · original (hand-written SVG; packaging/icons.sh) · MIT OR Apache-2.0 (assets/app-icon/LICENSE.txt) · Placeholder icon, rendered from gridcraft.svg
+>
+> assets/app-icon/gridcraft-macos-512.png · GridCraft contributors · original (hand-written SVG; packaging/icons.sh) · MIT OR Apache-2.0 (assets/app-icon/LICENSE.txt) · Placeholder icon, macOS grid render
+>
+> assets/app-icon/gridcraft.icns · GridCraft contributors · original (hand-written SVG; packaging/icons.sh) · MIT OR Apache-2.0 (assets/app-icon/LICENSE.txt) · Placeholder icon, macOS bundle icon
+>
+> assets/app-icon/gridcraft.ico · GridCraft contributors · original (hand-written SVG; packaging/icons.sh) · MIT OR Apache-2.0 (assets/app-icon/LICENSE.txt) · Placeholder icon, Windows exe icon
+>
+> assets/app-icon/hicolor/16x16/apps/ai.storyteller.gridcraft.png · GridCraft contributors · original (hand-written SVG; packaging/icons.sh) · MIT OR Apache-2.0 (assets/app-icon/LICENSE.txt) · Placeholder icon, Linux hicolor render
+>
+> assets/app-icon/hicolor/24x24/apps/ai.storyteller.gridcraft.png · GridCraft contributors · original (hand-written SVG; packaging/icons.sh) · MIT OR Apache-2.0 (assets/app-icon/LICENSE.txt) · Placeholder icon, Linux hicolor render
+>
+> assets/app-icon/hicolor/32x32/apps/ai.storyteller.gridcraft.png · GridCraft contributors · original (hand-written SVG; packaging/icons.sh) · MIT OR Apache-2.0 (assets/app-icon/LICENSE.txt) · Placeholder icon, Linux hicolor render
+>
+> assets/app-icon/hicolor/48x48/apps/ai.storyteller.gridcraft.png · GridCraft contributors · original (hand-written SVG; packaging/icons.sh) · MIT OR Apache-2.0 (assets/app-icon/LICENSE.txt) · Placeholder icon, Linux hicolor render
+>
+> assets/app-icon/hicolor/64x64/apps/ai.storyteller.gridcraft.png · GridCraft contributors · original (hand-written SVG; packaging/icons.sh) · MIT OR Apache-2.0 (assets/app-icon/LICENSE.txt) · Placeholder icon, Linux hicolor render
+>
+> assets/app-icon/hicolor/128x128/apps/ai.storyteller.gridcraft.png · GridCraft contributors · original (hand-written SVG; packaging/icons.sh) · MIT OR Apache-2.0 (assets/app-icon/LICENSE.txt) · Placeholder icon, Linux hicolor render
+>
+> assets/app-icon/hicolor/256x256/apps/ai.storyteller.gridcraft.png · GridCraft contributors · original (hand-written SVG; packaging/icons.sh) · MIT OR Apache-2.0 (assets/app-icon/LICENSE.txt) · Placeholder icon, Linux hicolor render
+>
+> assets/app-icon/hicolor/512x512/apps/ai.storyteller.gridcraft.png · GridCraft contributors · original (hand-written SVG; packaging/icons.sh) · MIT OR Apache-2.0 (assets/app-icon/LICENSE.txt) · Placeholder icon, Linux hicolor render
+>
+> assets/app-icon/hicolor/scalable/apps/ai.storyteller.gridcraft.svg · GridCraft contributors · original (hand-written SVG; packaging/icons.sh) · MIT OR Apache-2.0 (assets/app-icon/LICENSE.txt) · Placeholder icon, copy of gridcraft.svg
+>

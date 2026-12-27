@@ -403,6 +403,11 @@ fn show_grid_interactions(
     crate::text_box::show(app, ui, geo, sh);
     if app.editor.as_ref().is_some_and(|e| !e.from_formula_bar) {
         in_cell_editor(app, ui, geo, sh, wb);
+        // An entry that just ended gives the keyboard back at once. Left on the editor that is gone, it would let the
+        // next frame's keys count as typed into a text field, and the grid takes only the first of several letters.
+        if app.editor.is_none() && ui.memory(|m| m.has_focus(egui::Id::unique("gridcraft.cell_editor"))) {
+            resp.request_focus();
+        }
     }
     list_search(app, ui, geo, sh);
     filter_menu(app, ui, geo, previous_popups.0 == app.grid.filter_menu);

@@ -1,29 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- GridCraft PLACEHOLDER icon: a ledger page with a selected cell, on GridCraft green.
-       Original work; temporary until the owner's engraved creature portrait replaces it
-       Palette: ink #0b0b0c, paper #efe9dc,
-       app colour #1f9d55 (proposed). -->
-  <defs>
-    <clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath>
-  </defs>
-  <g clip-path="url(#tile)">
-    <rect width="512" height="512" fill="#1f9d55"/>
-    <g transform="rotate(-6 256 268)" stroke="#0b0b0c" stroke-linejoin="round" stroke-linecap="round">
-      <!-- page with a folded top-right corner -->
-      <path d="M112 76 H336 L404 144 V440 H112 Z" fill="#efe9dc" stroke-width="14"/>
-      <path d="M336 76 V144 H404" fill="none" stroke-width="12"/>
-      <!-- title lines -->
-      <path d="M146 106 H272 M146 130 H232" stroke-width="12"/>
-      <!-- header row and row-number column, in the app colour -->
-      <path d="M112 164 H404 V204 H164 V440 H112 Z" fill="#1f9d55" stroke="none"/>
-      <!-- grid -->
-      <path d="M112 164 H404 M112 204 H404 M112 250 H404 M112 296 H404 M112 342 H404 M112 388 H404
-               M164 164 V440 M244 164 V440 M324 164 V440" fill="none" stroke-width="8"/>
-      <!-- the selected cell and its fill handle -->
-      <rect x="244" y="250" width="80" height="46" fill="none" stroke-width="16"/>
-      <rect x="312" y="284" width="24" height="24" fill="#0b0b0c" stroke="#efe9dc" stroke-width="5"/>
-      <!-- double rule under the total -->
-      <path d="M252 410 H316 M252 424 H316" stroke-width="7"/>
-    </g>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><title>Aha Lattice</title><defs>
+<linearGradient id="ribbon" x1="40" y1="40" x2="226" y2="226" gradientUnits="userSpaceOnUse">
+<stop stop-color="#2563EB"/><stop offset=".34" stop-color="#5744FF"/>
+<stop offset=".53" stop-color="#8B5CF6"/><stop offset=".73" stop-color="#FF6B8B"/>
+<stop offset="1" stop-color="#FFC557"/></linearGradient>
+<radialGradient id="light" cx="52" cy="60" r="110" gradientUnits="userSpaceOnUse">
+<stop stop-color="#29C7FF" stop-opacity=".9"/><stop offset="1" stop-color="#29C7FF" stop-opacity="0"/></radialGradient>
+<linearGradient id="fold" x1="20" y1="150" x2="120" y2="240" gradientUnits="userSpaceOnUse">
+<stop stop-color="#2563EB"/><stop offset=".47" stop-color="#374DFF"/><stop offset="1" stop-color="#9B55FF"/></linearGradient>
+</defs><g fill="url(#ribbon)" fill-rule="evenodd" stroke-linejoin="round" stroke-linecap="round"><path d="M55 38H201Q226 38 226 63V193Q226 218 201 218H55Q30 218 30 193V63Q30 38 55 38ZM51 93V139H113V93ZM134 93V139H205V93ZM51 157V197H113V157ZM134 157V197H205V157Z"/></g></svg>

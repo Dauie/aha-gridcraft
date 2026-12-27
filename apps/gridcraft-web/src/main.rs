@@ -21,6 +21,8 @@
 //! editing options…) are kept in `localStorage` (`prefs`).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+#[cfg(target_arch = "wasm32")]
+mod aha_handoff;
 #[cfg(any(target_arch = "wasm32", test))]
 mod api;
 #[cfg(target_arch = "wasm32")]

@@ -39,6 +39,9 @@ pub struct Services {
     pub paste_image: Option<Box<dyn FnMut() -> Option<image::RgbaImage>>>,
     /// Web: deliver a file to the user (name, bytes).
     pub download: Option<Download>,
+    /// Web: what became of each `download`. With it, a workbook handed to the browser counts as saved once
+    /// its file was stored; a cancelled or failed one stays unsaved.
+    pub download_results: Option<DownloadResults>,
     /// Hosted web: deliver a workbook from an explicit Save As. Otherwise use `download`.
     pub host_save_as: Option<Download>,
     /// Web: start an asynchronous file pick; the bytes arrive later in `inbox`.
@@ -49,6 +52,9 @@ pub struct Services {
     /// no intermediate file) — opens the system print dialog on that PDF.
     pub print: Option<PrintPdf>,
 }
+
+/// The file name of each finished download and whether the browser stored it, in the order they finished.
+pub type DownloadResults = std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>>;
 
 /// Shared queue of files read asynchronously (browser file picker, drag and drop).
 pub type Inbox = std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;

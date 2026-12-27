@@ -1,7 +1,7 @@
 //! The browser shell: web `Services`, drag-and-drop, and the eframe web runner.
 
 use gridcraft_engine::Session;
-use gridcraft_ui_egui::{Inbox, Services, SheetApp};
+use gridcraft_ui_egui::{DownloadResults, Inbox, Services, SheetApp};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::JsValue;
 
@@ -10,6 +10,10 @@ const LOADING_ID: &str = "gridcraft_loading";
 
 /// Starts the eframe web runner for the GridCraft canvas. It adjusts the WebGPU device limits to the adapter's, optionally selects the WebGL backend from the query string, and builds the shell with the requested sample or host bridge, browser language rules, stored preferences and the loading/error page state.
 pub fn start() {
+    if !crate::aha_handoff::accepts_page() {
+        crate::aha_handoff::started(false);
+        return;
+    }
     eframe::WebLogger::init(log::LevelFilter::Info).ok();
     wasm_bindgen_futures::spawn_local(async {
         let Some(document) = web_sys::window().and_then(|w| w.document()) else {
@@ -18,6 +22,7 @@ pub fn start() {
         };
         let Some(canvas) = document.get_element_by_id(CANVAS_ID).and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok()) else {
             log::error!("missing <canvas id=\"{CANVAS_ID}\">");
+            crate::aha_handoff::started(false);
             return;
         };
         let mut options = eframe::WebOptions::default();
@@ -105,13 +110,14 @@ pub fn start() {
                 }),
             )
             .await;
+        crate::aha_handoff::started(result.is_ok());
         if let (Err(e), Some(bridge)) = (&result, &bridge) {
             bridge.post_failed(&format!("{e:?}"));
         }
         if let Some(el) = document.get_element_by_id(LOADING_ID) {
             match result {
                 Ok(()) => el.remove(),
-                Err(e) => el.set_inner_html(&format!("<p>GridCraft failed to start: {e:?}</p><p>A browser with WebGPU or WebGL2 is required.</p>")),
+                Err(e) => el.set_text_content(Some(&format!("Aha Lattice failed to start: {e:?}. A browser with WebGPU or WebGL2 is required."))),
             }
         }
     });
@@ -160,6 +166,11 @@ impl eframe::App for WebShell {
         }
         self.app.logic(ctx);
         self.app.close_path(ctx);
+        self.app.take_download_results();
+        if self.bridge.is_none() {
+            // Closing or reloading the tab asks first while a workbook, or the cell being typed, is unsaved.
+            craft_quit::web::hold_leave(self.app.has_unsaved_work());
+        }
         // Store changed preferences straight away: a reload or closed tab runs no exit code (#1562).
         let changed = self.prefs.changed(&self.app);
         if !changed.is_empty() {
@@ -187,12 +198,16 @@ impl eframe::App for WebShell {
         if let Some(bridge) = &self.bridge {
             bridge.sync(&mut self.app);
         }
+        crate::aha_handoff::after_editor(ui);
     }
 }
 
 fn services(inbox: Inbox, ctx: egui::Context) -> Services {
     let open_inbox = inbox.clone();
     let picture_ctx = ctx.clone();
+    let download_ctx = ctx.clone();
+    let results = DownloadResults::default();
+    let finished = results.clone();
     Services {
         copy_html: Some(Box::new(copy_html)),
         open_async: Some(Box::new(move || {
@@ -222,11 +237,18 @@ fn services(inbox: Inbox, ctx: egui::Context) -> Services {
                 ctx.request_repaint();
             });
         })),
-        download: Some(Box::new(|name: &str, bytes: &[u8]| {
-            if let Err(e) = download(name, bytes) {
+        download: Some(Box::new(move |name: &str, bytes: &[u8]| {
+            let (finished, ctx, file) = (finished.clone(), download_ctx.clone(), name.to_owned());
+            let done = move |stored: bool| {
+                finished.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((file.clone(), stored));
+                ctx.request_repaint();
+            };
+            if let Err(e) = download(name, bytes, done.clone()) {
                 log::error!("download of {name} failed: {e}");
+                done(false);
             }
         })),
+        download_results: Some(results),
         print: Some(Box::new(|bytes: &[u8]| {
             if let Err(e) = print_pdf(bytes) {
                 log::error!("print failed: {e}");
@@ -366,8 +388,9 @@ fn mime_for(name: &str) -> &'static str {
     }
 }
 
-/// Trigger a browser save dialog or download of `bytes` named after `name`.
-fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
+/// Trigger a browser save dialog or download of `bytes` named after `name`. `done` hears, once, whether
+/// the browser wrote the file or took the download; an error returned here has not told it.
+fn download(name: &str, bytes: &[u8], done: impl Fn(bool) + 'static) -> Result<(), String> {
     let js = |e: wasm_bindgen::JsValue| format!("{e:?}");
     let window = web_sys::window().ok_or("no window")?;
 
@@ -419,38 +442,43 @@ fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
         // Anything but the user cancelling (no user gesture, a denied permission, a failed write)
         // falls back to an ordinary download, so a save never fails silently.
         let fallback = move |bytes: &[u8]| {
-            if let Some(w) = web_sys::window()
-                && let Err(e) = trigger_anchor_download(&w, &name_owned, bytes)
-            {
+            let handed_over = web_sys::window().ok_or_else(|| "no window".to_owned()).and_then(|w| trigger_anchor_download(&w, &name_owned, bytes));
+            if let Err(e) = &handed_over {
                 log::error!("download fallback failed: {e}");
             }
+            handed_over.is_ok()
         };
         wasm_bindgen_futures::spawn_local(async move {
-            match wasm_bindgen_futures::JsFuture::from(prom).await {
+            let stored = match wasm_bindgen_futures::JsFuture::from(prom).await {
                 Ok(handle_val) => {
                     if let Err(e) = write_file_handle(&handle_val, &bytes_vec).await {
                         log::error!("failed writing to file handle: {e}");
-                        fallback(&bytes_vec);
+                        fallback(&bytes_vec)
                     } else {
                         log::info!("Successfully saved file through save file picker");
+                        true
                     }
                 }
                 Err(e) => {
                     let err_name = js_sys::Reflect::get(&e, &JsValue::from_str("name")).ok().and_then(|v| v.as_string()).unwrap_or_default();
                     if err_name == "AbortError" {
                         log::info!("Save file dialog cancelled by user");
+                        false
                     } else {
                         log::warn!("showSaveFilePicker refused ({err_name}); downloading instead");
-                        fallback(&bytes_vec);
+                        fallback(&bytes_vec)
                     }
                 }
-            }
+            };
+            done(stored);
         });
         return Ok(());
     }
 
     // Fallback for browsers without showSaveFilePicker (e.g. Firefox, Safari):
-    trigger_anchor_download(&window, name, bytes)
+    trigger_anchor_download(&window, name, bytes)?;
+    done(true);
+    Ok(())
 }
 
 async fn write_file_handle(handle: &JsValue, bytes: &[u8]) -> Result<(), String> {

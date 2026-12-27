@@ -98,13 +98,17 @@ foreach ($check in @(@('gridcraft.exe', 2), @('gridcraft-cli.exe', 3))) {
 }
 # The nightly flavor has its own identity; shipping it as the stable app would hand a nightly window
 # the stable taskbar identity, data folder and update channel (#16335).
-if ((Get-Item -LiteralPath (Join-Path $Bin 'gridcraft.exe')).VersionInfo.ProductName -eq 'GridCraft Nightly') {
-  throw 'a nightly executable cannot be packaged as stable'
-}
+. (Join-Path $PSScriptRoot 'studio-identity.ps1')
+$StudioExe = Join-Path $Bin 'gridcraft.exe'
+$StudioInfo = (Get-Item -LiteralPath $StudioExe -ErrorAction Stop).VersionInfo
+Assert-StudioGui $StudioInfo $Version 'stable' (Read-StudioHeader $StudioExe) $Machine
 $Stage = Join-Path $TargetDir "windows-package\$Arch"
 Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 Copy-Item (Join-Path $Bin 'gridcraft.exe'), (Join-Path $Bin 'gridcraft-cli.exe') $Stage
+$StudioExe = Join-Path $Stage 'gridcraft.exe'
+$StudioInfo = (Get-Item -LiteralPath $StudioExe -ErrorAction Stop).VersionInfo
+Assert-StudioGui $StudioInfo $Version 'stable' (Read-StudioHeader $StudioExe) $Machine
 
 & (Join-Path $PSScriptRoot 'sign.ps1') (Join-Path $Stage 'gridcraft.exe') (Join-Path $Stage 'gridcraft-cli.exe')
 

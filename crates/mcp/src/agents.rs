@@ -27,7 +27,7 @@ use crate::backend::Backend;
 use crate::headless::Headless;
 
 /// The id the ArtCraft Launcher's app list names GridCraft by (its catalog id).
-pub const LAUNCHER_APP_ID: &str = "gridcraft";
+pub const LAUNCHER_APP_ID: &str = "com.ahaos.studio.lattice.disabled";
 /// The app's name in messages and its default agent folder (`Documents/ArtCraft/Agents/GridCraft`).
 pub const APP_NAME: &str = "GridCraft";
 /// The desktop app's file name beside the CLI (without `.exe`).

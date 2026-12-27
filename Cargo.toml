@@ -143,6 +143,22 @@ lto = "thin"
 codegen-units = 16
 debug = 0
 
+[profile.web-release]
+# The browser downloads and compiles the whole program before anything shows, so it is built for size
+# and without symbol names. What draws, lays out or plays on that one thread stays fast.
+inherits = "release"
+opt-level = "z"
+strip = true
+
+[profile.web-release.package.gridcraft-calc]
+opt-level = 3
+[profile.web-release.package.gridcraft-chart]
+opt-level = 3
+[profile.web-release.package.tiny-skia]
+opt-level = 3
+[profile.web-release.package.vello_cpu]
+opt-level = 3
+
 # Keep the complete egui family and native event bridge on reviewed fork commits.
 [patch.crates-io]
 ecolor = { git = "https://github.com/storytold/egui.git", rev = "2bb73d8a200c75634e547460124e6ed1b280547f" }

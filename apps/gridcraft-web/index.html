@@ -1,20 +1,20 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-aha-id="com.ahaos.studio.lattice">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>GridCraft</title>
+  <meta name="application-name" content="Aha Lattice">
+  <meta name="apple-mobile-web-app-title" content="Aha Lattice">
+  <title>Aha Lattice</title>
   <link data-trunk rel="icon" href="../../assets/app-icon/gridcraft.ico" />
-  <link data-trunk rel="rust" data-bin="gridcraft-web" data-wasm-opt="z" data-weak-refs />
-  <style>
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #f3f3f3; }
-    #gridcraft_canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-    #gridcraft_loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-      color: #555; font: 14px system-ui, sans-serif; pointer-events: none; }
-  </style>
+  <link data-trunk rel="rust" data-cargo-profile="web-release" data-bin="gridcraft-web" data-wasm-opt="z" data-wasm-opt-params="--enable-bulk-memory --enable-bulk-memory-opt --enable-call-indirect-overlong --enable-multivalue --enable-mutable-globals --enable-nontrapping-float-to-int --enable-reference-types --enable-sign-ext" data-weak-refs />
+  <link data-trunk rel="copy-file" href="editor.css">
+  <link rel="stylesheet" href="./editor.css">
+  <!-- aha-store-styles -->
 </head>
 <body>
-  <canvas id="gridcraft_canvas"></canvas>
-  <div id="gridcraft_loading">Loading GridCraft&hellip;</div>
+  <!-- aha-store-startup -->
+  <canvas id="gridcraft_canvas" tabindex="0" aria-label="Aha Lattice" data-aha-editor></canvas>
+  <div id="gridcraft_loading">Loading Aha Lattice&hellip;</div>
 </body>
 </html>

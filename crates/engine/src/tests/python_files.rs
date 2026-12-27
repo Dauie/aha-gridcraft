@@ -583,7 +583,7 @@ fn a_second_code_in_a_python_script_is_dropped_with_a_warning() {
 }
 
 fn unknown_warning(n: u64) -> String {
-    format!("the Python part: {n} element(s) GridCraft does not read (unknown elements) were left out and will not be saved")
+    format!("the Python part: {n} element(s) Aha Lattice does not read (unknown elements) were left out and will not be saved")
 }
 
 fn unknown_warnings(warnings: &[String]) -> Vec<String> {
