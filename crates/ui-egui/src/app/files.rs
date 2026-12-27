@@ -129,7 +129,9 @@ impl SheetApp {
     /// `logic` so a hidden or logic-only frame still saves; the monotonic timestamp check keeps a
     /// forced hidden UI pass from saving the same change twice.
     pub(super) fn autosave(&mut self, ctx: &egui::Context) {
-        let dirty_xlsx = self.session.active().is_some_and(|d| d.is_dirty() && d.path.as_deref().is_some_and(|p| p.ends_with(".xlsx")));
+        // A picked browser basename is not a writable local path. Browser Save runs from a gesture.
+        let dirty_xlsx = self.services.write_browser.is_none()
+            && self.session.active().is_some_and(|d| d.is_dirty() && d.path.as_deref().is_some_and(|p| p.ends_with(".xlsx")));
         // A workbook saved since an agent changed it is the person's again.
         #[cfg(not(target_arch = "wasm32"))]
         {

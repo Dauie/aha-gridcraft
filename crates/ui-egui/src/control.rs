@@ -137,7 +137,7 @@ fn direct(app: &mut SheetApp, id: &str, p: &Json, via_app: bool) -> Result<Json,
         }
         t
     };
-    if via_app || (app.services.write_browser.is_some() && matches!(id, "file.save" | "file.saveAs" | "file.exportPdf")) {
+    if via_app || (app.services.write_browser.is_some() && matches!(id, "file.open" | "file.save" | "file.saveAs" | "file.exportPdf")) {
         return run_in(app, target, id, params);
     }
     let guard = app.session.enter_target(target).map_err(|e| e.to_string())?;

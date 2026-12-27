@@ -61,18 +61,12 @@ impl SheetApp {
         if self.services.write_browser.is_some() && matches!(id, "file.save" | "file.saveAs") {
             let name = params.get("path").and_then(Json::as_str)
                 .and_then(|path| std::path::Path::new(path).file_name()?.to_str());
-            let format = match name {
-                Some(name) => std::path::Path::new(name).extension().and_then(|ext| ext.to_str()).unwrap_or("xlsx").to_ascii_lowercase(),
-                None if id == "file.save" && self.session.active().is_some_and(|d| {
-                    d.browser_save_suggestion.as_deref().or(d.path.as_deref()).is_some_and(|path| path.to_ascii_lowercase().ends_with(".json"))
-                }) => "json".into(),
-                None => "xlsx".into(),
-            };
+            let format = self.browser_workbook_format(id, name);
             if !matches!(format.as_str(), "xlsx" | "json" | "csv" | "tsv" | "html") {
                 return Err("This file type cannot be saved in the browser.".into());
             }
             let save_as = id == "file.saveAs" || name.is_some();
-            if format == "xlsx" && self.hold_save(SaveRequest::Command { id: id.into(), params: params.clone() }) {
+            if matches!(format.as_str(), "xlsx" | "json") && self.hold_save(SaveRequest::Command { id: id.into(), params: params.clone() }) {
                 return Ok(json!({"pending": true}));
             }
             self.send_workbook_web(&format, save_as, name)?;
@@ -92,6 +86,12 @@ impl SheetApp {
         let before = self.session.active_window();
         let zoom_from = matches!(id, "view.zoom" | "view.zoom100" | "view.zoomToSelection").then(|| crate::grid::Trace::key(self));
         let mut params = params;
+        if id == "file.open" && self.browser_write_pending()
+            && let Some(params) = params.as_object_mut()
+        {
+            // Even a clean blank workbook can be the owner of a pending save or an Undo/Redo state.
+            params.insert("keepExisting".into(), Json::Bool(true));
+        }
         if id == "view.zoomToSelection"
             && crate::grid::DISPLAY_SCALE > crate::grid::COMPACT_DISPLAY_SCALE
             && params.get("fitZoomMultiplier").is_none()

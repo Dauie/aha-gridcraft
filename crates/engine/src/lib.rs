@@ -850,10 +850,38 @@ impl Session {
             d.saved_file_replaced = false;
         }
     }
-    /// The file actually written is distinct from the suggestion for a later picker.
-    pub fn mark_browser_file_saved(&mut self, uid: u64, workbook: Arc<Workbook>, name: String, suggestion: Option<String>) {
+    /// The file actually written is distinct from the suggestion for a later picker. Rename each
+    /// distinct snapshot once so live edits, Undo/Redo and pending saves keep their identities.
+    pub fn mark_browser_file_saved<'a>(
+        &mut self,
+        uid: u64,
+        workbook: Arc<Workbook>,
+        name: String,
+        suggestion: Option<String>,
+        pending: impl IntoIterator<Item = &'a mut Arc<Workbook>>,
+    ) {
         if let Some(d) = self.docs.iter_mut().find(|d| d.uid == uid) {
             d.saved = workbook;
+            let path = Some(std::path::PathBuf::from(&name));
+            let mut renamed = std::collections::HashMap::new();
+            let mut set_path = |snapshot: &mut Arc<Workbook>| {
+                if snapshot.source_path != path {
+                    let updated = renamed.entry(Arc::as_ptr(snapshot)).or_insert_with(|| {
+                        let mut wb = (**snapshot).clone();
+                        wb.source_path = path.clone();
+                        Arc::new(wb)
+                    });
+                    *snapshot = updated.clone();
+                }
+            };
+            set_path(&mut d.wb);
+            set_path(&mut d.saved);
+            for entry in d.undo.iter_mut().chain(&mut d.redo) {
+                set_path(&mut entry.wb);
+            }
+            for snapshot in pending {
+                set_path(snapshot);
+            }
             d.saved_file_replaced = false;
             d.path = Some(name);
             d.browser_save_suggestion = suggestion;

@@ -1,5 +1,5 @@
 use craft_ui::shell::embed::CloseDecision;
-use gridcraft_engine::cmd::file::{SaveLosses, save_losses, xlsx_save_losses};
+use gridcraft_engine::cmd::file::{SaveLosses, save_bytes_losses, save_losses, xlsx_save_losses};
 
 use super::{AfterSave, Json, PendingSave, SaveAnswer, SaveLossAnswer, SaveRequest, SheetApp, json};
 use crate::{BrowserWrite, BrowserWriteOutcome, state::PendingBrowserWrite};
@@ -150,11 +150,26 @@ impl SheetApp {
         }
     }
 
+    pub(super) fn browser_workbook_format(&self, id: &str, requested_name: Option<&str>) -> String {
+        if let Some(name) = requested_name {
+            return std::path::Path::new(name).extension().and_then(|ext| ext.to_str()).unwrap_or("xlsx").to_ascii_lowercase();
+        }
+        if id == "file.save" && self.session.active().is_some_and(|d| {
+            d.browser_save_suggestion.as_deref().or(d.path.as_deref()).is_some_and(|path| path.to_ascii_lowercase().ends_with(".json"))
+        }) {
+            "json".into()
+        } else {
+            "xlsx".into()
+        }
+    }
+
     /// What the save would lose, unless the user already agreed to exactly that for this document.
     pub(super) fn save_losses_to_ask(&self, request: &SaveRequest) -> SaveLosses {
         let losses = match request {
-            // The browser's XLSX save goes straight to the queue, not through the engine's path handling.
-            SaveRequest::Command { .. } if self.services.write_browser.is_some() => xlsx_save_losses(&self.session),
+            SaveRequest::Command { id, params } if self.services.write_browser.is_some() => {
+                let name = params.get("path").and_then(Json::as_str).and_then(|path| std::path::Path::new(path).file_name()?.to_str());
+                save_bytes_losses(&self.session, &self.browser_workbook_format(id, name))
+            }
             SaveRequest::Command { id, params } => save_losses(&self.session, id, params),
             SaveRequest::Download { .. } => xlsx_save_losses(&self.session),
         };
@@ -194,6 +209,8 @@ impl SheetApp {
                     // type goes by its extension, and asks again if it loses something.
                     let path = if std::path::Path::new(&path).extension().is_none() { format!("{path}.json") } else { path };
                     self.save_then(SaveRequest::Command { id: "file.save".into(), params: json!({"path": path}) }, pending.after, ctx);
+                } else if self.services.write_browser.is_some() {
+                    self.save_then(SaveRequest::Command { id: "file.saveAs".into(), params: json!({"path": name}) }, pending.after, ctx);
                 } else if self.has_web_delivery() {
                     self.after_save = Some(pending.after);
                     self.download_workbook("json", true);
@@ -286,7 +303,11 @@ impl SheetApp {
                         self.session.mark_browser_file_replaced(uid);
                     }
                     if let Some((uid, workbook)) = snapshot {
-                        self.session.mark_browser_file_saved(uid, workbook, name, suggested_name);
+                        let pending = self.browser_writes.iter_mut().filter_map(|write| {
+                            let (owner, snapshot) = write.snapshot.as_mut()?;
+                            (*owner == uid).then_some(snapshot)
+                        });
+                        self.session.mark_browser_file_saved(uid, workbook, name, suggested_name, pending);
                     }
                     true
                 }
@@ -502,6 +523,83 @@ mod tests {
         app.take_browser_write_results(&ctx);
         assert_eq!(app.session.documents().len(), 1);
         assert_eq!(app.dialog.as_ref().map(|d| d.name()), Some("saveChanges"));
+    }
+
+    #[test]
+    fn opening_another_workbook_keeps_a_pending_save_and_its_undone_workbook() {
+        let (mut app, results, files) = browser_app();
+        let original = app.session.doc().unwrap().uid;
+        let empty_book = app.run("file.saveBytes", json!({"format": "xlsx"})).unwrap();
+        app.run("cell.set", json!({"cell": "A1", "input": "changed"})).unwrap();
+        app.download_workbook("xlsx", false);
+        app.run("edit.undo", json!({})).unwrap();
+        let doc = app.session.doc().unwrap();
+        assert!(!doc.is_dirty() && !doc.redo.is_empty() && doc.path.is_none());
+        app.run("file.open", json!({"name": "other.xlsx", "base64": empty_book["base64"]})).unwrap();
+        assert_eq!(app.session.documents().len(), 2);
+        let ticket = files.lock().unwrap().last().unwrap().ticket;
+        results.lock().unwrap().push((ticket, BrowserWriteOutcome::File { name: "original.xlsx".into(), suggested_name: None, displaced: None }));
+        app.take_browser_write_results(&egui::Context::default());
+        let doc = app.session.documents().iter().find(|doc| doc.uid == original).unwrap();
+        assert!(doc.is_dirty() && !doc.redo.is_empty(), "the live undone state is not the state the save wrote");
+        assert_eq!(doc.path.as_deref(), Some("original.xlsx"));
+    }
+
+    #[test]
+    fn browser_save_as_json_asks_before_omitting_an_unsupported_chart_sheet() {
+        use gridcraft_engine::model::{Workbook, preserved::{Preserved, PreservedPart, PreservedRel, PreservedSheet}};
+        use std::sync::Arc;
+
+        let office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let mut source = Workbook::new();
+        let mut charts = Preserved::default();
+        charts.sheets.push(PreservedSheet { name: "Omitted".into(), before: 1, rel_id: "chart1".into(), sheet_id: 2, ..Default::default() });
+        let target = "xl/chartsheets/sheet1.xml";
+        charts.rels.push(PreservedRel { id: "chart1".into(), rel_type: format!("{office}/chartsheet"), target: target.into(), external: false });
+        charts.parts.push(PreservedPart {
+            name: target.into(),
+            content_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml".into(),
+            data: Arc::from(br#"<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><extLst><ext uri="urn:example:inert"><future r:id="external"/></ext></extLst></chartsheet>"#.as_slice()),
+            rels: vec![PreservedRel { id: "external".into(), rel_type: format!("{office}/externalData"), target: "https://example.invalid/opaque".into(), external: true }],
+            ..Default::default()
+        });
+        source.preserved = Some(Arc::new(charts));
+        let bytes = gridcraft_xlsx::write_xlsx(&source).unwrap();
+        let (mut app, _, files) = browser_app();
+        app.run("file.open", json!({"name": "mixed.xlsx", "base64": gridcraft_engine::io::base64_encode(&bytes)})).unwrap();
+        app.run("cell.set", json!({"cell": "A1", "input": "edited"})).unwrap();
+        app.run("file.saveAs", json!({"path": "mixed.json"})).unwrap();
+        assert!(files.lock().unwrap().is_empty(), "no picker before the JSON loss is answered");
+        let pending = app.dialog.as_ref().and_then(|d| d.pending_save()).unwrap();
+        assert!(pending.losses.messages().iter().any(|warning| warning.contains("Omitted")));
+        app.answer_save_loss(SaveLossAnswer::Anyway, pending, &egui::Context::default());
+        assert_eq!(files.lock().unwrap().last().unwrap().name, "mixed.json");
+    }
+
+    #[test]
+    fn browser_save_as_updates_filename_without_changing_which_snapshot_is_saved() {
+        let (mut app, results, files) = browser_app();
+        let ctx = egui::Context::default();
+        let formula = "=CELL(\"filename\",A1)";
+        app.run("cell.set", json!({"cell": "A1", "input": formula})).unwrap();
+        app.download_workbook("xlsx", true);
+        app.run("cell.set", json!({"cell": "A2", "input": "later"})).unwrap();
+        app.download_workbook("xlsx", true);
+        let req = files.lock().unwrap();
+        let (first, second) = (req[0].ticket, req[1].ticket);
+        drop(req);
+        results.lock().unwrap().push((first, BrowserWriteOutcome::File { name: "New.bin".into(), suggested_name: Some("Book1.xlsx".into()), displaced: None }));
+        app.take_browser_write_results(&ctx);
+        assert!(app.session.doc().unwrap().is_dirty());
+        let sheet = app.session.doc().unwrap().wb.active().unwrap().name.clone();
+        assert_eq!(app.run("formulas.evaluate", json!({"formula": formula})).unwrap(), json!(format!("[New.bin]{sheet}")));
+        app.run("edit.undo", json!({})).unwrap();
+        assert!(!app.session.doc().unwrap().is_dirty(), "Undo reaches the first saved snapshot");
+        app.run("edit.redo", json!({})).unwrap();
+        results.lock().unwrap().push((second, BrowserWriteOutcome::File { name: "Later.xlsx".into(), suggested_name: None, displaced: None }));
+        app.take_browser_write_results(&ctx);
+        assert!(!app.session.doc().unwrap().is_dirty(), "the later pending snapshot kept its identity");
+        assert_eq!(app.run("formulas.evaluate", json!({"formula": formula})).unwrap(), json!(format!("[Later.xlsx]{sheet}")));
     }
 
     /// Save Anyway answers for the workbook that asked: with another one active, nothing is
