@@ -296,6 +296,8 @@ pub struct SheetApp {
     /// did not apply it (the font gate's early return) consumed the events with `begin_pass`
     /// without reaching input handling, so the hook must offer the same step again.
     pub(crate) synthetic_injected_at_pass: Option<u64>,
+    /// Evidence for recognizing the hook's exact output when the host returns it unconsumed.
+    synthetic_handoff: Option<app::SyntheticHandoff>,
     /// A pass since the last `before_input` applied control-channel input. The framework queues the links the
     /// passes click as requests that run at the next `before_input`, so this carries the input's origin to it.
     pub(crate) links_from_synthetic: bool,

@@ -1,6 +1,13 @@
 use super::keystrokes::Place;
 use super::{SheetApp, control};
 
+/// The exact span appended to the hook's output at `synthetic_injected_at_pass`.
+pub(crate) struct SyntheticHandoff {
+    viewport: egui::ViewportId,
+    start: usize,
+    prefix: Vec<egui::Event>,
+}
+
 impl SheetApp {
     /// Records capture geometry from the fresh raw frame, then offers exactly one pending synthetic batch and tracks whether it was applied.
     pub fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -11,6 +18,15 @@ impl SheetApp {
         let geometry = control::CaptureGeometry::from_raw_input(raw, ctx);
         control::note_capture_geometry(self, geometry);
         self.capture_geometry_from_raw = true;
+        let pass = ctx.cumulative_pass_nr();
+        // A hidden tick can give us back our own output before any pass runs. Only an intact
+        // prefix in that window and pass identifies the batch; equal events elsewhere are new.
+        let replay = self.synthetic_handoff.take()
+            .filter(|given| {
+                self.synthetic_pending && self.synthetic_injected_at_pass == Some(pass)
+                    && given.viewport == raw.viewport_id && raw.events.starts_with(&given.prefix)
+            })
+            .map(|given| raw.events.drain(given.start..given.prefix.len()).collect::<Vec<_>>());
         // Fast typing: at most one key that opens, closes or leaves a cell in each frame.
         let place = match &self.editor {
             Some(editor) if editor.enter_mode => Place::Entry,
@@ -30,16 +46,25 @@ impl SheetApp {
         // font gate returns before input handling, but `begin_pass` has already taken the events.
         // `cumulative_pass_nr` only advances when a pass ends, so a newer value with the batch
         // still pending means exactly that, and the step is offered again for the next real pass.
-        let offer_batch = !self.synthetic_pending || self.synthetic_injected_at_pass.is_some_and(|pass| ctx.cumulative_pass_nr() > pass);
-        if offer_batch && let Some(batch) = self.synthetic.front() {
-            raw.events.extend(batch.iter().cloned());
+        let offer_batch = !self.synthetic_pending || self.synthetic_injected_at_pass.is_some_and(|injected| pass > injected);
+        let batch = replay.or_else(|| {
+            let batch = self.synthetic.front().filter(|_| offer_batch)?.clone();
             self.synthetic_pending = true;
-            self.synthetic_injected_at_pass = Some(ctx.cumulative_pass_nr());
-        }
+            self.synthetic_injected_at_pass = Some(pass);
+            Some(batch)
+        });
         // Wayland never ends a wheel touch, so egui would keep an earlier Ctrl+wheel's Ctrl (#2213).
-        // After the synthetic batch is added, so agent-sent wheel events are tracked too.
+        // Normalize the two portions in order so any wheel end added for the batch stays in its span.
         if cfg!(all(unix, not(target_vendor = "apple"))) {
             crate::grid::end_stuck_ctrl_wheel(&mut raw.events, &mut self.ctrl_wheel);
+        }
+        if let Some(mut batch) = batch.filter(|batch| !batch.is_empty()) {
+            let start = raw.events.len();
+            if cfg!(all(unix, not(target_vendor = "apple"))) {
+                crate::grid::end_stuck_ctrl_wheel(&mut batch, &mut self.ctrl_wheel);
+            }
+            raw.events.append(&mut batch);
+            self.synthetic_handoff = Some(SyntheticHandoff { viewport: raw.viewport_id, start, prefix: raw.events.clone() });
         }
     }
 }
