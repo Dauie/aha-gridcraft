@@ -4,6 +4,26 @@ type PickSave = Box<dyn Fn(&str) -> Option<String>>;
 type OpenUrl = Box<dyn Fn(&str)>;
 type CopyHtml = Box<dyn FnMut(&str, &str) -> Result<(), String>>;
 type Download = Box<dyn Fn(&str, &[u8])>;
+type WriteBrowser = Box<dyn Fn(BrowserWrite)>;
+
+/// Exact standalone browser request. `document` is omitted for exported copies.
+pub struct BrowserWrite {
+    pub ticket: u64,
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub document: Option<u64>,
+    pub save_as: bool,
+}
+
+pub enum BrowserWriteOutcome {
+    File { name: String, suggested_name: Option<String>, displaced: Option<u64> },
+    Downloaded(String),
+    Cancelled,
+    Failed(String),
+}
+
+/// Results in physical completion order, with the caller's original ticket.
+pub type BrowserWriteResults = std::sync::Arc<std::sync::Mutex<Vec<(u64, BrowserWriteOutcome)>>>;
 type PrintPdf = Box<dyn Fn(&[u8])>;
 
 /// Host services the platform shell provides (file pickers, opening URLs).
@@ -37,11 +57,11 @@ pub struct Services {
     /// Read the picture on the system clipboard for the ribbon and menu Paste commands when it
     /// holds no text (Cmd/Ctrl+V gets it from egui's `Event::PasteImage`).
     pub paste_image: Option<Box<dyn FnMut() -> Option<image::RgbaImage>>>,
-    /// Web: deliver a file to the user (name, bytes).
+    /// Hosted browser: deliver a file to the embedding page (name, bytes).
     pub download: Option<Download>,
-    /// Web: what became of each `download`. With it, a workbook handed to the browser counts as saved once
-    /// its file was stored; a cancelled or failed one stays unsaved.
-    pub download_results: Option<DownloadResults>,
+    /// Standalone browser: one queue for document saves and copy exports.
+    pub write_browser: Option<WriteBrowser>,
+    pub browser_write_results: Option<BrowserWriteResults>,
     /// Hosted web: deliver a workbook from an explicit Save As. Otherwise use `download`.
     pub host_save_as: Option<Download>,
     /// Web: start an asynchronous file pick; the bytes arrive later in `inbox`.
@@ -52,9 +72,6 @@ pub struct Services {
     /// no intermediate file) — opens the system print dialog on that PDF.
     pub print: Option<PrintPdf>,
 }
-
-/// The file name of each finished download and whether the browser stored it, in the order they finished.
-pub type DownloadResults = std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>>;
 
 /// Shared queue of files read asynchronously (browser file picker, drag and drop).
 pub type Inbox = std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;

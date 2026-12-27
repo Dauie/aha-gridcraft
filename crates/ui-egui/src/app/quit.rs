@@ -2,6 +2,7 @@ use craft_ui::shell::embed::CloseDecision;
 use gridcraft_engine::cmd::file::{SaveLosses, save_losses, xlsx_save_losses};
 
 use super::{AfterSave, Json, PendingSave, SaveAnswer, SaveLossAnswer, SaveRequest, SheetApp, json};
+use crate::{BrowserWrite, BrowserWriteOutcome, state::PendingBrowserWrite};
 
 impl SheetApp {
     /// The root window was asked to close (the close button, Alt+F4, the OS quitting the app): whether it closes
@@ -10,6 +11,10 @@ impl SheetApp {
     /// about.
     pub fn close_decision(&mut self, ctx: &egui::Context) -> CloseDecision {
         if self.printing.busy() {
+            return CloseDecision::Hold;
+        }
+        if self.browser_write_pending() {
+            self.browser_quit_waiting = true;
             return CloseDecision::Hold;
         }
         if self.allow_close {
@@ -44,6 +49,10 @@ impl SheetApp {
     /// Asks about the next unsaved workbook before quitting, in its window, or closes the app
     /// once none is left.
     pub(crate) fn continue_quit(&mut self, ctx: &egui::Context) {
+        if self.browser_write_pending() {
+            self.browser_quit_waiting = true;
+            return;
+        }
         let dirty = self.session.documents().iter().find(|d| d.is_dirty()).map(|d| d.uid);
         match dirty.and_then(|uid| self.session.doc_window(uid)) {
             Some(window) => {
@@ -65,6 +74,9 @@ impl SheetApp {
     /// Returns whether the question is settled: Save keeps it open when the cell being edited
     /// can't be entered.
     pub fn answer_save_changes(&mut self, answer: SaveAnswer, quitting: bool, ctx: &egui::Context) -> bool {
+        if self.browser_write_pending() && !matches!(answer, SaveAnswer::Cancel) {
+            return false;
+        }
         match answer {
             SaveAnswer::Cancel => {}
             SaveAnswer::DontSave => {
@@ -132,7 +144,7 @@ impl SheetApp {
     fn save_destination(&self, request: &SaveRequest) -> Option<String> {
         match request {
             SaveRequest::Command { id, params } if id == "file.save" && params.get("path").is_none() => {
-                self.session.active().and_then(|d| d.path.clone())
+                self.session.active().and_then(|d| d.browser_save_suggestion.clone().or_else(|| d.path.clone()))
             }
             _ => None,
         }
@@ -141,6 +153,8 @@ impl SheetApp {
     /// What the save would lose, unless the user already agreed to exactly that for this document.
     pub(super) fn save_losses_to_ask(&self, request: &SaveRequest) -> SaveLosses {
         let losses = match request {
+            // The browser's XLSX save goes straight to the queue, not through the engine's path handling.
+            SaveRequest::Command { .. } if self.services.write_browser.is_some() => xlsx_save_losses(&self.session),
             SaveRequest::Command { id, params } => save_losses(&self.session, id, params),
             SaveRequest::Download { .. } => xlsx_save_losses(&self.session),
         };
@@ -180,10 +194,13 @@ impl SheetApp {
                     // type goes by its extension, and asks again if it loses something.
                     let path = if std::path::Path::new(&path).extension().is_none() { format!("{path}.json") } else { path };
                     self.save_then(SaveRequest::Command { id: "file.save".into(), params: json!({"path": path}) }, pending.after, ctx);
-                } else if self.services.download.is_some() {
-                    self.download_workbook("json", false);
-                    if pending.after.close {
-                        self.close_if_saved(pending.after.quit, ctx);
+                } else if self.has_web_delivery() {
+                    self.after_save = Some(pending.after);
+                    self.download_workbook("json", true);
+                    if let Some(after) = self.after_save.take()
+                        && after.close
+                    {
+                        self.close_if_saved(after.quit, ctx);
                     }
                 } else {
                     self.message =
@@ -197,47 +214,124 @@ impl SheetApp {
 
     /// Hands the workbook, encoded as `format`, to the browser.
     pub(super) fn download_workbook(&mut self, format: &str, save_as: bool) {
-        match self.run("file.saveBytes", json!({"format": format})) {
-            Ok(r) => {
-                let name = r.get("name").and_then(Json::as_str).unwrap_or("Book.xlsx");
-                let deliver = self.services.host_save_as.as_ref().filter(|_| save_as).or(self.services.download.as_ref());
-                if let Some(deliver) = deliver
-                    && let Some(b) = r.get("base64").and_then(Json::as_str).and_then(gridcraft_engine::io::base64_decode)
-                {
-                    // CSV and web page files are copies. The other two hold the workbook.
-                    if matches!(format, "xlsx" | "json")
-                        && self.services.download_results.is_some()
-                        && let Some(d) = self.session.active()
-                    {
-                        self.handed_over.push((name.to_owned(), d.uid, d.wb.clone()));
-                    }
-                    deliver(name, &b);
-                }
-                self.take_download_results();
-            }
-            Err(e) => self.alert(e),
+        if let Err(error) = self.send_workbook_web(format, save_as, None) {
+            self.alert(error);
         }
     }
 
-    /// Marks each workbook whose download the browser stored as saved, as it was when it was handed over:
-    /// later changes, and a cancelled or failed download, leave it unsaved. A plain download reports back at
-    /// once, a save dialog when the person has answered it.
-    pub fn take_download_results(&mut self) {
-        let Some(results) = &self.services.download_results else { return };
+    pub(super) fn send_workbook_web(&mut self, format: &str, save_as: bool, requested_name: Option<&str>) -> Result<(), String> {
+        let r = self.run("file.saveBytes", json!({"format": format}))?;
+        let name = r.get("name").and_then(Json::as_str).unwrap_or("Book.xlsx");
+        let bytes = r.get("base64").and_then(Json::as_str).and_then(gridcraft_engine::io::base64_decode).ok_or("No workbook bytes to save")?;
+        if self.services.write_browser.is_some() {
+            // CSV and web pages are export copies, not saved workbook snapshots.
+            let doc = self.session.active().filter(|_| matches!(format, "xlsx" | "json"));
+            let suggestion = doc.and_then(|d| {
+                d.browser_save_suggestion.as_deref().or(d.path.as_deref())
+                    .and_then(|path| std::path::Path::new(path).file_name()?.to_str())
+                    .filter(|name| std::path::Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(format)))
+            });
+            let name = requested_name.or(suggestion).unwrap_or(name);
+            let name = if std::path::Path::new(name).extension().is_none() { format!("{name}.{format}") } else { name.to_owned() };
+            let snapshot = doc.map(|d| (d.uid, d.wb.clone()));
+            self.submit_browser_write(name, bytes, snapshot, save_as);
+        } else if let Some(deliver) = self.services.host_save_as.as_ref().filter(|_| save_as).or(self.services.download.as_ref()) {
+            deliver(name, &bytes);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn has_web_delivery(&self) -> bool {
+        self.services.write_browser.is_some() || self.services.download.is_some()
+    }
+
+    pub(crate) fn send_web_copy(&mut self, name: String, bytes: Vec<u8>) -> bool {
+        if self.services.write_browser.is_some() {
+            self.submit_browser_write(name, bytes, None, false);
+            true
+        } else if let Some(deliver) = self.services.download.as_ref() {
+            deliver(&name, &bytes);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn submit_browser_write(&mut self, name: String, bytes: Vec<u8>, snapshot: Option<(u64, std::sync::Arc<gridcraft_engine::model::Workbook>)>, save_as: bool) {
+        let Some(write) = &self.services.write_browser else { return };
+        self.browser_ticket += 1;
+        let ticket = self.browser_ticket;
+        let document = snapshot.as_ref().map(|(uid, _)| *uid);
+        let after = if document.is_some() { self.after_save.take() } else { None };
+        self.browser_writes.push(PendingBrowserWrite { ticket, snapshot, after });
+        write(BrowserWrite { ticket, name, bytes, document, save_as });
+    }
+
+    pub fn browser_write_pending(&self) -> bool {
+        !self.browser_writes.is_empty()
+    }
+
+    /// Apply the exact ticket results before reevaluating any close. Copies may displace a saved
+    /// workbook, but can never make their source saved or adopt the file they wrote.
+    pub fn take_browser_write_results(&mut self, ctx: &egui::Context) {
+        let Some(results) = &self.services.browser_write_results else { return };
         let results = std::mem::take(&mut *results.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        for (name, stored) in results {
-            // Not in the list: a copy, which never counts as saving the workbook.
-            let Some(at) = self.handed_over.iter().position(|(file, ..)| *file == name) else { continue };
-            let (_, uid, workbook) = self.handed_over.remove(at);
-            if stored {
-                self.session.mark_saved(uid, workbook);
+        for (ticket, outcome) in results {
+            let Some(index) = self.browser_writes.iter().position(|write| write.ticket == ticket) else { continue };
+            let PendingBrowserWrite { snapshot, after, .. } = self.browser_writes.swap_remove(index);
+            let uid = snapshot.as_ref().map(|(uid, _)| *uid);
+            let success = match outcome {
+                BrowserWriteOutcome::File { name, suggested_name, displaced } => {
+                    if let Some(uid) = displaced {
+                        self.session.mark_browser_file_replaced(uid);
+                    }
+                    if let Some((uid, workbook)) = snapshot {
+                        self.session.mark_browser_file_saved(uid, workbook, name, suggested_name);
+                    }
+                    true
+                }
+                BrowserWriteOutcome::Downloaded(name) => {
+                    if let Some((uid, workbook)) = snapshot {
+                        self.session.mark_browser_download(uid, workbook, name);
+                    }
+                    true
+                }
+                BrowserWriteOutcome::Cancelled => false,
+                BrowserWriteOutcome::Failed(error) => { self.alert(error); false }
+            };
+            if success && let (Some(uid), Some(after)) = (uid, after) && after.close {
+                self.browser_saved_closes.push((uid, after));
             }
         }
+        if self.browser_write_pending() {
+            return;
+        }
+        let mut quit = std::mem::take(&mut self.browser_quit_waiting);
+        for (uid, after) in std::mem::take(&mut self.browser_saved_closes) {
+            let Some(window) = self.session.doc_window(uid) else { continue };
+            self.enter_window(window);
+            if self.settle_drafts().is_err() {
+                return;
+            }
+            if self.session.active().is_some_and(|d| d.uid == uid && !d.is_dirty()) {
+                self.run_or_alert("file.close", json!({"force": true, "document": true}));
+            } else if !after.quit {
+                self.open_dialog("saveChanges", json!({"title": self.session.active().map(|d| d.display_title()).unwrap_or_default(), "quit": false}));
+            }
+            quit |= after.quit;
+        }
+        if let Some((window, params)) = self.browser_close_waiting.take()
+            && self.session.window(window).is_some()
+        {
+            self.enter_window(window);
+            self.run_or_alert("file.close", params);
+        }
+        if quit { self.request_quit(ctx); }
     }
 
-    /// Whether leaving now would lose something: an unsaved workbook, or text still being typed.
+    /// Whether leaving now might lose a workbook: pending writes, unsaved work or a live draft.
     pub fn has_unsaved_work(&self) -> bool {
-        self.editor.is_some() || self.text_box_editor.is_some() || self.session.documents().iter().any(|d| d.is_dirty())
+        self.browser_write_pending() || self.editor.is_some() || self.text_box_editor.is_some() || self.session.documents().iter().any(|d| d.is_dirty())
     }
 
     /// Quit (the macOS app menu, ⌘Q): commits every window's cell draft as Enter would, lets the
@@ -245,6 +339,10 @@ impl SheetApp {
     /// window; Cancel on any of them stops the quit. A draft its
     /// workbook refuses stops the quit too, with its window in front and the reason shown.
     pub fn request_quit(&mut self, ctx: &egui::Context) {
+        if self.browser_write_pending() {
+            self.browser_quit_waiting = true;
+            return;
+        }
         while let Some(window) = self.parked_window_with_draft() {
             self.enter_window(window);
             if self.settle_drafts().is_err() {
@@ -279,12 +377,14 @@ mod tests {
     use super::*;
 
     /// A workbook as the browser shell runs it: downloads are kept, and the test plays the browser's answer.
-    fn browser_app() -> (SheetApp, crate::DownloadResults, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-        let (results, files) = (crate::DownloadResults::default(), std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+    type BrowserRequests = std::sync::Arc<std::sync::Mutex<Vec<BrowserWrite>>>;
+
+    fn browser_app() -> (SheetApp, crate::BrowserWriteResults, BrowserRequests) {
+        let (results, files) = (crate::BrowserWriteResults::default(), BrowserRequests::default());
         let sink = files.clone();
         let services = crate::Services {
-            download: Some(Box::new(move |name, _| sink.lock().unwrap().push(name.to_owned()))),
-            download_results: Some(results.clone()),
+            write_browser: Some(Box::new(move |write| sink.lock().unwrap().push(write))),
+            browser_write_results: Some(results.clone()),
             ..Default::default()
         };
         let mut session = gridcraft_engine::Session::new();
@@ -299,40 +399,109 @@ mod tests {
         assert!(app.has_unsaved_work());
         // The person closes the browser's save dialog without saving.
         app.download_workbook("xlsx", false);
-        let name = files.lock().unwrap().last().unwrap().clone();
+        let ctx = egui::Context::default();
+        let complete = |app: &mut SheetApp, outcome| {
+            let ticket = files.lock().unwrap().last().unwrap().ticket;
+            results.lock().unwrap().push((ticket, outcome));
+            app.take_browser_write_results(&ctx);
+        };
         assert!(app.has_unsaved_work(), "nothing is known about the file yet");
-        results.lock().unwrap().push((name.clone(), false));
-        app.take_download_results();
+        complete(&mut app, BrowserWriteOutcome::Cancelled);
         assert!(app.has_unsaved_work(), "a cancelled save leaves the workbook unsaved");
         // A copy in another format is not the workbook, even when it is stored.
         app.download_workbook("csv", false);
-        let copy = files.lock().unwrap().last().unwrap().clone();
-        results.lock().unwrap().push((copy, true));
-        app.take_download_results();
+        complete(&mut app, BrowserWriteOutcome::Downloaded("Book1.csv".into()));
         assert!(app.has_unsaved_work());
         // Stored, but changed while the dialog was open: the change is still unsaved.
         app.download_workbook("xlsx", false);
         app.run("cell.set", json!({"cell": "A2", "value": "8"})).unwrap();
-        results.lock().unwrap().push((name.clone(), true));
-        app.take_download_results();
+        complete(&mut app, BrowserWriteOutcome::Downloaded("Book1.xlsx".into()));
         assert!(app.has_unsaved_work());
         app.download_workbook("xlsx", false);
-        results.lock().unwrap().push((name, true));
-        app.take_download_results();
+        complete(&mut app, BrowserWriteOutcome::Downloaded("Book1.xlsx".into()));
         assert!(!app.has_unsaved_work());
     }
 
     /// File › Close, then Save: a browser that takes the download at once lets the workbook close.
     #[test]
     fn closing_with_save_closes_a_workbook_the_browser_stored() {
-        let (mut app, results, _) = browser_app();
-        let stored = results.clone();
-        app.services.download = Some(Box::new(move |name, _| stored.lock().unwrap().push((name.to_owned(), true))));
+        let (mut app, results, files) = browser_app();
         app.run("cell.set", json!({"cell": "A1", "value": "7"})).unwrap();
         let open = app.session.documents().len();
         let ctx = egui::Context::default();
         app.save_then(SaveRequest::Download { save_as: false }, AfterSave { close: true, quit: false }, &ctx);
+        assert_eq!(app.session.documents().len(), open);
+        let ticket = files.lock().unwrap().last().unwrap().ticket;
+        results.lock().unwrap().push((ticket, BrowserWriteOutcome::Downloaded("Book1.xlsx".into())));
+        app.take_browser_write_results(&ctx);
         assert_eq!(app.session.documents().len(), open - 1);
+    }
+
+    #[test]
+    fn a_cancelled_second_save_does_not_settle_a_same_named_first_save() {
+        let (mut app, results, files) = browser_app();
+        let ctx = egui::Context::default();
+        app.run("cell.set", json!({"cell": "A1", "value": "first"})).unwrap();
+        app.download_workbook("xlsx", false);
+        app.run("cell.set", json!({"cell": "A1", "value": "second"})).unwrap();
+        app.download_workbook("xlsx", false);
+        let requests = files.lock().unwrap();
+        assert_eq!(requests[0].name, requests[1].name);
+        let (first, second) = (requests[0].ticket, requests[1].ticket);
+        drop(requests);
+        results.lock().unwrap().push((second, BrowserWriteOutcome::Cancelled));
+        app.take_browser_write_results(&ctx);
+        assert!(app.browser_write_pending());
+        results.lock().unwrap().push((first, BrowserWriteOutcome::File { name: "actual.bin".into(), suggested_name: Some("Book1.xlsx".into()), displaced: None }));
+        app.take_browser_write_results(&ctx);
+        let document = app.session.active().unwrap();
+        assert!(document.is_dirty(), "the second snapshot never reached a file");
+        assert_eq!(document.path.as_deref(), Some("actual.bin"));
+        app.run("file.save", json!({})).unwrap();
+        assert_eq!(files.lock().unwrap().last().unwrap().name, "Book1.xlsx");
+    }
+
+    #[test]
+    fn a_picked_copy_displaces_the_clean_workbook_waiting_to_quit() {
+        let (mut app, results, files) = browser_app();
+        let ctx = egui::Context::default();
+        let uid = app.session.active().unwrap().uid;
+        app.download_workbook("xlsx", false);
+        let ticket = files.lock().unwrap().last().unwrap().ticket;
+        results.lock().unwrap().push((ticket, BrowserWriteOutcome::File { name: "Book1.xlsx".into(), suggested_name: None, displaced: None }));
+        app.take_browser_write_results(&ctx);
+        assert!(!app.has_unsaved_work());
+        assert!(app.send_web_copy("Book1.xlsx".into(), vec![1, 2, 3]));
+        app.request_quit(&ctx);
+        assert!(!app.allow_close);
+        let requests = files.lock().unwrap();
+        let copy = requests.last().unwrap();
+        assert_eq!(copy.document, None);
+        results.lock().unwrap().push((copy.ticket, BrowserWriteOutcome::File { name: copy.name.clone(), suggested_name: None, displaced: Some(uid) }));
+        drop(requests);
+        app.take_browser_write_results(&ctx);
+        assert!(app.session.active().unwrap().is_dirty());
+        assert!(!app.allow_close);
+        assert_eq!(app.dialog.as_ref().map(|d| d.name()), Some("saveChanges"));
+    }
+
+    #[test]
+    fn close_and_leave_wait_for_a_save_even_after_undo_to_clean() {
+        let (mut app, results, files) = browser_app();
+        let ctx = egui::Context::default();
+        app.run("cell.set", json!({"cell": "A1", "value": "changed"})).unwrap();
+        app.download_workbook("xlsx", false);
+        app.run("edit.undo", json!({})).unwrap();
+        assert!(!app.session.active().unwrap().is_dirty());
+        assert!(app.has_unsaved_work(), "the pending request makes the tab unsafe to leave");
+        assert!(app.run("file.close", json!({"force": true})).is_err());
+        app.run_or_alert("file.close", json!({}));
+        assert_eq!(app.session.documents().len(), 1);
+        let ticket = files.lock().unwrap().last().unwrap().ticket;
+        results.lock().unwrap().push((ticket, BrowserWriteOutcome::Downloaded("Book1.xlsx".into())));
+        app.take_browser_write_results(&ctx);
+        assert_eq!(app.session.documents().len(), 1);
+        assert_eq!(app.dialog.as_ref().map(|d| d.name()), Some("saveChanges"));
     }
 
     /// Save Anyway answers for the workbook that asked: with another one active, nothing is

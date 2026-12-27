@@ -94,7 +94,7 @@ mod services;
 mod state;
 
 pub use clock::{monotonic_ms, now_ms};
-pub use services::{Chrome, DownloadResults, Inbox, Services};
+pub use services::{BrowserWrite, BrowserWriteOutcome, BrowserWriteResults, Chrome, Inbox, Services};
 pub use state::{NoticeKind, OpenWindow, SaveAnswer, SaveLossAnswer, SheetView};
 pub mod desktop_theme;
 
@@ -381,9 +381,12 @@ pub struct SheetApp {
     cut_text: Option<String>,
     /// Save losses the user said yes to, per document uid: saving asks again only about others.
     accepted_losses: std::collections::HashMap<u64, gridcraft_engine::cmd::file::SaveLosses>,
-    /// Workbooks given to the browser as a download that has not reported back yet: file name, document uid
-    /// and the workbook as it was (`take_download_results`).
-    handed_over: Vec<(String, u64, std::sync::Arc<gridcraft_engine::model::Workbook>)>,
+    /// Writes pending by exact ticket, including copies that could replace a picked workbook.
+    browser_writes: Vec<state::PendingBrowserWrite>,
+    browser_ticket: u64,
+    browser_quit_waiting: bool,
+    browser_close_waiting: Option<(u64, Json)>,
+    browser_saved_closes: Vec<(u64, state::AfterSave)>,
     /// The losses AutoSave last held back for, per document uid, so it says so once.
     held_losses: std::collections::HashMap<u64, gridcraft_engine::cmd::file::SaveLosses>,
     /// What follows the save being run, until a question holds that save back and takes it along.

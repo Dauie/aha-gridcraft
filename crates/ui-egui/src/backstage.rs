@@ -776,7 +776,7 @@ fn save_as(app: &mut SheetApp, ui: &mut Ui, bs: &mut Backstage, out: &mut Outcom
     });
     ui.add_space(14.0);
     // Desktop: the system Save dialog. Web: the file downloads.
-    let web = app.services.pick_save.is_none() && app.services.download.is_some();
+    let web = app.services.pick_save.is_none() && app.has_web_delivery();
     let label = if web { format!("{} (.{fmt})", lang.tr("Download")) } else { lang.tr("Browse…").to_string() };
     if square_button(ui, Icon::OpenFolder, &label).clicked() && app.commit_edit(0, 0, false, false) {
         if fmt == "xlsx" {
@@ -855,7 +855,7 @@ pub fn export_as(app: &mut SheetApp, fmt: &str, params: Json) -> bool {
             }
         };
     }
-    if app.services.download.is_none() {
+    if !app.has_web_delivery() {
         app.message = Some(("Aha Lattice".into(), "Exporting needs a file picker, which this window doesn't have.".into()));
         return false;
     }
@@ -874,13 +874,7 @@ pub fn export_as(app: &mut SheetApp, fmt: &str, params: Json) -> bool {
         Ok(r) => {
             let bytes = r.get("base64").and_then(Json::as_str).and_then(gridcraft_engine::io::base64_decode);
             let name = r.get("name").and_then(Json::as_str).map_or_else(|| format!("{stem}.{fmt}"), str::to_string);
-            match (bytes, &app.services.download) {
-                (Some(b), Some(dl)) => {
-                    dl(&name, &b);
-                    true
-                }
-                _ => false,
-            }
+            bytes.is_some_and(|b| app.send_web_copy(name, b))
         }
         Err(e) => {
             app.message = Some(("Aha Lattice".into(), crate::clean_error(&e)));

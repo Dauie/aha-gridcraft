@@ -75,6 +75,8 @@ impl Bridge {
     /// from it.
     pub fn connect(&self, services: &mut Services, inbox: Inbox, ctx: egui::Context) {
         self.listen(inbox, ctx);
+        services.write_browser = None;
+        services.browser_write_results = None;
         let bridge = self.clone();
         services.download = Some(Box::new(move |name, bytes| bridge.post_save(name, bytes, false)));
         let bridge = self.clone();

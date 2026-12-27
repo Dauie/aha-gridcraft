@@ -123,6 +123,9 @@ fn run_in(app: &mut SheetApp, target: gridcraft_engine::Target, id: &str, params
 /// A command called by its id as the method. Its params may name a `window` or `doc` to act in,
 /// except for the window commands, whose own params those are.
 fn direct(app: &mut SheetApp, id: &str, p: &Json, via_app: bool) -> Result<Json, String> {
+    if matches!(id, "file.close" | "window.close") && app.browser_write_pending() {
+        return Err("Wait for the browser save to finish before closing.".into());
+    }
     let mut params = p.clone();
     let target = if gridcraft_engine::windows::is_window_command(id) {
         gridcraft_engine::Target::Active
@@ -134,7 +137,7 @@ fn direct(app: &mut SheetApp, id: &str, p: &Json, via_app: bool) -> Result<Json,
         }
         t
     };
-    if via_app {
+    if via_app || (app.services.write_browser.is_some() && matches!(id, "file.save" | "file.saveAs" | "file.exportPdf")) {
         return run_in(app, target, id, params);
     }
     let guard = app.session.enter_target(target).map_err(|e| e.to_string())?;
@@ -563,6 +566,9 @@ pub fn handle(app: &mut SheetApp, ctx: &egui::Context, method: &str, p: &Json) -
         }
         "app.save" => wrap(app.run("file.save", json!({"path": s("path")}))),
         "app.quit" => {
+            if app.browser_write_pending() {
+                return err("Wait for the browser save to finish before quitting.");
+            }
             // Programmatic calls never open dialogs: quitting from here doesn't ask about unsaved work.
             app.allow_close = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
