@@ -879,6 +879,20 @@ impl Session {
             for entry in d.undo.iter_mut().chain(&mut d.redo) {
                 set_path(&mut entry.wb);
             }
+            for group in self.groups.iter_mut().filter(|group| group.doc == uid) {
+                set_path(&mut group.wb);
+                for entry in &mut group.redo {
+                    set_path(&mut entry.wb);
+                }
+            }
+            if let Some(step) = self.group_step.as_mut().filter(|step| step.doc == uid) {
+                set_path(&mut step.after);
+            }
+            for (doc, snapshot) in self.region_frames.iter_mut().flatten() {
+                if *doc == uid {
+                    set_path(snapshot);
+                }
+            }
             for snapshot in pending {
                 set_path(snapshot);
             }
