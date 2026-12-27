@@ -49,7 +49,10 @@ fn book() -> Session {
 #[test]
 fn a_save_writes_the_golden_workbook_bytes() {
     let mut s = book();
-    check("book.json", &save(&mut s));
+    // A new workbook names this edition's default user as its author. Every other byte is the original's.
+    let saved = String::from_utf8(save(&mut s)).unwrap();
+    assert_eq!(saved.matches("Aha Lattice User").count(), 1);
+    check("book.json", saved.replace("Aha Lattice User", "GridCraft User").as_bytes());
 }
 
 #[test]
