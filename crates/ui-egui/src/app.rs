@@ -517,6 +517,37 @@ mod lifecycle_tests {
 
     #[cfg(all(unix, not(target_vendor = "apple")))]
     #[test]
+    fn hidden_replay_keeps_a_normalized_host_wheel_ahead_of_synthetic_input() {
+        use egui::{Event, Modifiers, MouseWheelUnit, TouchPhase, pos2, vec2};
+        let ctx = egui::Context::default();
+        let mut app = app();
+        app.ctrl_wheel = true;
+        let wheel = |phase, delta| Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            source: egui::MouseWheelSource::Unknown,
+            delta,
+            phase,
+            modifiers: Modifiers::NONE,
+        };
+        let scroll = wheel(TouchPhase::Move, vec2(0.0, 3.0));
+        let host = Event::PointerMoved(pos2(10.0, 10.0));
+        let synthetic = Event::PointerMoved(pos2(20.0, 20.0));
+        let fresh = Event::PointerMoved(pos2(30.0, 30.0));
+        app.synthetic.push_back(vec![synthetic.clone()]);
+        let mut raw = hidden_raw();
+        raw.events.extend([scroll.clone(), host.clone()]);
+        let expected = [wheel(TouchPhase::End, egui::Vec2::ZERO), scroll, host, synthetic];
+        app.raw_input_hook(&ctx, &mut raw);
+        assert_eq!(raw.events, expected, "the first hook finishes the old wheel touch");
+
+        raw.events.push(fresh.clone());
+        app.raw_input_hook(&ctx, &mut raw);
+        assert_eq!(raw.events, expected, "the returned host wheel and position still precede the synthetic position");
+        assert_eq!(handed_after_hidden_tick(&mut app, &ctx, raw), [fresh], "only the fresh position waits for the following pass");
+    }
+
+    #[cfg(all(unix, not(target_vendor = "apple")))]
+    #[test]
     /// A synthetic Ctrl+wheel touch followed by a plain wheel move gets a zero-delta End inserted before the move.
     fn synthetic_wheel_events_end_a_stuck_ctrl_touch() {
         use egui::{Event, Modifiers, MouseWheelUnit, TouchPhase, vec2};
