@@ -1,7 +1,8 @@
 //! The browser shell: web `Services`, drag-and-drop, and the eframe web runner.
 
 use gridcraft_engine::Session;
-use gridcraft_ui_egui::{DownloadResults, Inbox, Services, SheetApp};
+use gridcraft_ui_egui::{BrowserWrite, BrowserWriteOutcome, BrowserWriteResults, Inbox, Services, SheetApp};
+use crate::browser_write_queue::{self, Destination, DownloadBaseline, Error, Intent, Outcome, Request, SaveMode};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::JsValue;
 
@@ -166,7 +167,7 @@ impl eframe::App for WebShell {
         }
         self.app.logic(ctx);
         self.app.close_path(ctx);
-        self.app.take_download_results();
+        self.app.take_browser_write_results(ctx);
         if self.bridge.is_none() {
             // Closing or reloading the tab asks first while a workbook, or the cell being typed, is unsaved.
             craft_quit::web::hold_leave(self.app.has_unsaved_work());
@@ -197,6 +198,8 @@ impl eframe::App for WebShell {
         self.app.ui(ui);
         if let Some(bridge) = &self.bridge {
             bridge.sync(&mut self.app);
+        } else {
+            craft_quit::web::hold_leave(self.app.has_unsaved_work());
         }
         crate::aha_handoff::after_editor(ui);
     }
@@ -206,7 +209,7 @@ fn services(inbox: Inbox, ctx: egui::Context) -> Services {
     let open_inbox = inbox.clone();
     let picture_ctx = ctx.clone();
     let download_ctx = ctx.clone();
-    let results = DownloadResults::default();
+    let results = BrowserWriteResults::default();
     let finished = results.clone();
     Services {
         copy_html: Some(Box::new(copy_html)),
@@ -237,18 +240,12 @@ fn services(inbox: Inbox, ctx: egui::Context) -> Services {
                 ctx.request_repaint();
             });
         })),
-        download: Some(Box::new(move |name: &str, bytes: &[u8]| {
-            let (finished, ctx, file) = (finished.clone(), download_ctx.clone(), name.to_owned());
-            let done = move |stored: bool| {
-                finished.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((file.clone(), stored));
-                ctx.request_repaint();
-            };
-            if let Err(e) = download(name, bytes, done.clone()) {
-                log::error!("download of {name} failed: {e}");
-                done(false);
-            }
+        write_browser: Some(Box::new(move |write| {
+            // The gesture may have created the first pending write after this frame's logic pass.
+            craft_quit::web::hold_leave(true);
+            submit_browser_write(write, finished.clone(), download_ctx.clone());
         })),
-        download_results: Some(results),
+        browser_write_results: Some(results),
         print: Some(Box::new(|bytes: &[u8]| {
             if let Err(e) = print_pdf(bytes) {
                 log::error!("print failed: {e}");
@@ -388,119 +385,40 @@ fn mime_for(name: &str) -> &'static str {
     }
 }
 
-/// Trigger a browser save dialog or download of `bytes` named after `name`. `done` hears, once, whether
-/// the browser wrote the file or took the download; an error returned here has not told it.
-fn download(name: &str, bytes: &[u8], done: impl Fn(bool) + 'static) -> Result<(), String> {
-    let js = |e: wasm_bindgen::JsValue| format!("{e:?}");
-    let window = web_sys::window().ok_or("no window")?;
-
-    let show_picker_fn: Option<js_sys::Function> =
-        js_sys::Reflect::get(&window, &JsValue::from_str("showSaveFilePicker")).ok().and_then(|v| v.dyn_into().ok());
-
-    if let Some(picker_fn) = show_picker_fn {
-        let ext = std::path::Path::new(name).extension().and_then(std::ffi::OsStr::to_str).unwrap_or("xlsx").to_ascii_lowercase();
-        let dot_ext = format!(".{ext}");
-        let mime = mime_for(name);
-
-        let accept_obj = js_sys::Object::new();
-        let exts_arr = js_sys::Array::new();
-        exts_arr.push(&JsValue::from_str(&dot_ext));
-        let _ = js_sys::Reflect::set(&accept_obj, &JsValue::from_str(mime), &exts_arr);
-
-        let type_desc = match ext.as_str() {
-            "xlsx" => "Excel Workbook (*.xlsx)",
-            "xlsm" => "Excel Macro-Enabled Workbook (*.xlsm)",
-            "xlsb" => "Excel Binary Workbook (*.xlsb)",
-            "ods" => "OpenDocument Spreadsheet (*.ods)",
-            "csv" => "CSV (Comma delimited) (*.csv)",
-            "tsv" => "Tab Delimited Text (*.tsv)",
-            "txt" => "Plain Text (*.txt)",
-            "pdf" => "PDF Document (*.pdf)",
-            "html" | "htm" => "HTML Document (*.html)",
-            "json" => "JSON Document (*.json)",
-            "png" => "PNG Image (*.png)",
-            "jpg" | "jpeg" => "JPEG Image (*.jpeg)",
-            _ => "Spreadsheet",
+fn submit_browser_write(write: BrowserWrite, results: BrowserWriteResults, ctx: egui::Context) {
+    let BrowserWrite { ticket, name, bytes, document, save_as } = write;
+    let intent = document.map_or(Intent::Copy, |document| Intent::Save {
+        document,
+        mode: if save_as { SaveMode::SaveAs } else { SaveMode::Save },
+        download_baseline: DownloadBaseline::Handoff,
+    });
+    let kind = match std::path::Path::new(&name).extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_ascii_lowercase().as_str() {
+        "xlsx" => "Excel Workbook (*.xlsx)",
+        "csv" => "CSV (Comma delimited) (*.csv)",
+        "tsv" => "Tab Delimited Text (*.tsv)",
+        "pdf" => "PDF Document (*.pdf)",
+        "html" => "HTML Document (*.html)",
+        "json" => "JSON Document (*.json)",
+        _ => "Spreadsheet export",
+    }.to_owned();
+    let request = Request { ticket, intent, destination: Destination::Pick, name, kind, bytes };
+    browser_write_queue::submit(request, |name, bytes| {
+        let window = web_sys::window().ok_or("no window")?;
+        trigger_anchor_download(&window, name, bytes)
+    }, move |ticket, outcome| {
+        let outcome = match outcome {
+            Outcome::File { name, suggested_name, displaced } => BrowserWriteOutcome::File { name, suggested_name, displaced },
+            Outcome::Downloaded(name) => BrowserWriteOutcome::Downloaded(name),
+            Outcome::Cancelled => BrowserWriteOutcome::Cancelled,
+            Outcome::Failed(error) => BrowserWriteOutcome::Failed(match error {
+                Error::IdentityUnknown => "The browser could not verify which file was chosen.".into(),
+                Error::FileChanged => "The document's file changed. Please save again.".into(),
+                Error::Browser(error) => error,
+            }),
         };
-
-        let type_obj = js_sys::Object::new();
-        let _ = js_sys::Reflect::set(&type_obj, &JsValue::from_str("description"), &JsValue::from_str(type_desc));
-        let _ = js_sys::Reflect::set(&type_obj, &JsValue::from_str("accept"), &accept_obj);
-
-        let types_arr = js_sys::Array::new();
-        types_arr.push(&type_obj);
-
-        let picker_opts = js_sys::Object::new();
-        let _ = js_sys::Reflect::set(&picker_opts, &JsValue::from_str("suggestedName"), &JsValue::from_str(name));
-        let _ = js_sys::Reflect::set(&picker_opts, &JsValue::from_str("types"), &types_arr);
-
-        let prom_val = picker_fn.call1(&window, &picker_opts).map_err(js)?;
-        let prom: js_sys::Promise = prom_val.dyn_into().map_err(|_| "not a promise".to_string())?;
-
-        let bytes_vec = bytes.to_vec();
-        let name_owned = name.to_string();
-        // Anything but the user cancelling (no user gesture, a denied permission, a failed write)
-        // falls back to an ordinary download, so a save never fails silently.
-        let fallback = move |bytes: &[u8]| {
-            let handed_over = web_sys::window().ok_or_else(|| "no window".to_owned()).and_then(|w| trigger_anchor_download(&w, &name_owned, bytes));
-            if let Err(e) = &handed_over {
-                log::error!("download fallback failed: {e}");
-            }
-            handed_over.is_ok()
-        };
-        wasm_bindgen_futures::spawn_local(async move {
-            let stored = match wasm_bindgen_futures::JsFuture::from(prom).await {
-                Ok(handle_val) => {
-                    if let Err(e) = write_file_handle(&handle_val, &bytes_vec).await {
-                        log::error!("failed writing to file handle: {e}");
-                        fallback(&bytes_vec)
-                    } else {
-                        log::info!("Successfully saved file through save file picker");
-                        true
-                    }
-                }
-                Err(e) => {
-                    let err_name = js_sys::Reflect::get(&e, &JsValue::from_str("name")).ok().and_then(|v| v.as_string()).unwrap_or_default();
-                    if err_name == "AbortError" {
-                        log::info!("Save file dialog cancelled by user");
-                        false
-                    } else {
-                        log::warn!("showSaveFilePicker refused ({err_name}); downloading instead");
-                        fallback(&bytes_vec)
-                    }
-                }
-            };
-            done(stored);
-        });
-        return Ok(());
-    }
-
-    // Fallback for browsers without showSaveFilePicker (e.g. Firefox, Safari):
-    trigger_anchor_download(&window, name, bytes)?;
-    done(true);
-    Ok(())
-}
-
-async fn write_file_handle(handle: &JsValue, bytes: &[u8]) -> Result<(), String> {
-    let js = |e: wasm_bindgen::JsValue| format!("{e:?}");
-    let create_fn: js_sys::Function = js_sys::Reflect::get(handle, &JsValue::from_str("createWritable"))
-        .map_err(js)?
-        .dyn_into()
-        .map_err(|_| "createWritable is not a function".to_string())?;
-    let stream_prom: js_sys::Promise = create_fn.call0(handle).map_err(js)?.dyn_into().map_err(|_| "not a promise".to_string())?;
-    let stream = wasm_bindgen_futures::JsFuture::from(stream_prom).await.map_err(js)?;
-
-    let write_fn: js_sys::Function =
-        js_sys::Reflect::get(&stream, &JsValue::from_str("write")).map_err(js)?.dyn_into().map_err(|_| "write is not a function".to_string())?;
-    let uint8 = js_sys::Uint8Array::from(bytes);
-    let write_prom: js_sys::Promise = write_fn.call1(&stream, &uint8).map_err(js)?.dyn_into().map_err(|_| "not a promise".to_string())?;
-    wasm_bindgen_futures::JsFuture::from(write_prom).await.map_err(js)?;
-
-    let close_fn: js_sys::Function =
-        js_sys::Reflect::get(&stream, &JsValue::from_str("close")).map_err(js)?.dyn_into().map_err(|_| "close is not a function".to_string())?;
-    let close_prom: js_sys::Promise = close_fn.call0(&stream).map_err(js)?.dyn_into().map_err(|_| "not a promise".to_string())?;
-    wasm_bindgen_futures::JsFuture::from(close_prom).await.map_err(js)?;
-    Ok(())
+        results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((ticket, outcome));
+        ctx.request_repaint();
+    });
 }
 
 fn trigger_anchor_download(window: &web_sys::Window, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -522,6 +440,9 @@ fn trigger_anchor_download(window: &web_sys::Window, name: &str, bytes: &[u8]) -
     let revoke = wasm_bindgen::closure::Closure::once_into_js(move || {
         web_sys::Url::revoke_object_url(&url).ok();
     });
-    window.set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 10_000).map_err(js)?;
+    if window.set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 10_000).is_err() {
+        // The click already handed the file over; cleanup is not a delivery failure.
+        let _ = revoke.unchecked_into::<js_sys::Function>().call0(&JsValue::UNDEFINED);
+    }
     Ok(())
 }

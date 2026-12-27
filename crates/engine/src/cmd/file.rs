@@ -6,7 +6,7 @@ use super::{CommandSpec, Result, Session, always, bad, bool_param, cmd, edit, ha
 use crate::{DocState, EngineError};
 
 mod losses;
-pub use losses::{SaveLosses, save_losses, xlsx_save_losses};
+pub use losses::{SaveLosses, save_bytes_losses, save_losses, xlsx_save_losses};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -113,7 +113,8 @@ fn open(s: &mut Session, p: &Json) -> Result<Json> {
     // an unprotected copy.
     let path = str_param(p, "path").filter(|_| !imported && !encrypted && !read_only).map(str::to_string);
     // Replace an untouched blank Book1 like Excel does.
-    if s.documents().len() == 1
+    if !bool_param(p, "keepExisting").unwrap_or(false)
+        && s.documents().len() == 1
         && s.active().is_some_and(|d| d.path.is_none() && !d.is_dirty() && d.undo.is_empty() && d.wb.sheets.iter().all(|sh| sh.cells.is_empty()))
     {
         s.close_document(0);

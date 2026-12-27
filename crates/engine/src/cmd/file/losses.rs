@@ -139,10 +139,15 @@ pub(super) fn reported(s: &mut Session, id: &str, p: &Json, save: fn(&mut Sessio
     with_warnings(save(s, p)?, losses)
 }
 
+/// What `file.saveBytes` will omit for this format, independent of the workbook's current file.
+pub fn save_bytes_losses(s: &Session, format: &str) -> SaveLosses {
+    let name = format!("Book.{format}");
+    s.active().map_or_else(SaveLosses::default, |d| format_losses(&d.wb, FileKind::from_path(&name)))
+}
+
 /// [`reported`] for `file.saveBytes`, whose format is named instead of a path.
 pub(super) fn reported_bytes(s: &mut Session, p: &Json, save: fn(&mut Session, &Json) -> Result<Json>) -> Result<Json> {
-    let name = format!("Book.{}", str_param(p, "format").unwrap_or("xlsx"));
-    let losses = format_losses(&s.doc()?.wb, FileKind::from_path(&name));
+    let losses = save_bytes_losses(s, str_param(p, "format").unwrap_or("xlsx"));
     with_warnings(save(s, p)?, losses)
 }
 

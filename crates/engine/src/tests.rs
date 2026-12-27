@@ -8998,6 +8998,34 @@ fn cell_filename_follows_the_file_the_workbook_lives_in() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn a_browser_save_as_does_not_change_an_open_undo_group() {
+    for keep in [false, true] {
+        let mut session = s();
+        session.execute("cell.set", json!({"cell": "A1", "input": "one"})).unwrap();
+        session.execute("cell.set", json!({"cell": "A2", "input": "two"})).unwrap();
+        session.execute("edit.undo", json!({})).unwrap();
+        let doc = session.doc().unwrap();
+        assert_eq!(doc.redo.len(), 1);
+        let (uid, written) = (doc.uid, doc.wb.clone());
+        let group = session.group_begin("Paused macro").unwrap();
+        session.mark_browser_file_saved(uid, written, "New.xlsx".into(), None, std::iter::empty());
+        if keep {
+            assert!(!session.group_end(group).unwrap(), "renaming a file is not a macro edit");
+        } else {
+            session.group_rollback(group).unwrap();
+        }
+        let doc = session.doc().unwrap();
+        assert!(!doc.is_dirty(), "stopping an unchanged macro keeps the saved snapshot");
+        assert_eq!(doc.redo.len(), 1);
+        assert_eq!(doc.wb.source_path.as_deref(), Some(std::path::Path::new("New.xlsx")));
+        session.execute("edit.redo", json!({})).unwrap();
+        let doc = session.doc().unwrap();
+        assert!(doc.is_dirty());
+        assert_eq!(doc.wb.source_path.as_deref(), Some(std::path::Path::new("New.xlsx")), "Redo must not restore an old name");
+    }
+}
+
 /// Protect Sheet's Sort and Use AutoFilter tick boxes are obeyed. They were read from the file and
 /// written back but never consulted, so a protected sheet could still be sorted and filtered.
 ///

@@ -26,6 +26,9 @@ impl SheetApp {
     }
 
     pub(super) fn run_command(&mut self, id: &str, params: Json) -> Result<Json, String> {
+        if matches!(id, "file.close" | "window.close") && self.browser_write_pending() {
+            return Err("Wait for the browser save to finish before closing.".into());
+        }
         let switches_window = id.starts_with("window.")
             || matches!(id, "view.newWindow" | "view.hideWindow" | "view.unhideWindow")
             || (id == "view.switchWindows" && ["window", "doc"].iter().any(|k| params.get(*k).is_some_and(|d| !d.is_null())));
@@ -55,6 +58,20 @@ impl SheetApp {
         ) {
             self.commit_text_box_edit()?;
         }
+        if self.services.write_browser.is_some() && matches!(id, "file.save" | "file.saveAs") {
+            let name = params.get("path").and_then(Json::as_str)
+                .and_then(|path| std::path::Path::new(path).file_name()?.to_str());
+            let format = self.browser_workbook_format(id, name);
+            if !matches!(format.as_str(), "xlsx" | "json" | "csv" | "tsv" | "html") {
+                return Err("This file type cannot be saved in the browser.".into());
+            }
+            let save_as = id == "file.saveAs" || name.is_some();
+            if matches!(format.as_str(), "xlsx" | "json") && self.hold_save(SaveRequest::Command { id: id.into(), params: params.clone() }) {
+                return Ok(json!({"pending": true}));
+            }
+            self.send_workbook_web(&format, save_as, name)?;
+            return Ok(json!({"pending": true}));
+        }
         if let Some(r) = self.run_ui_command(id, &params) {
             return r;
         }
@@ -69,6 +86,12 @@ impl SheetApp {
         let before = self.session.active_window();
         let zoom_from = matches!(id, "view.zoom" | "view.zoom100" | "view.zoomToSelection").then(|| crate::grid::Trace::key(self));
         let mut params = params;
+        if id == "file.open" && self.browser_write_pending()
+            && let Some(params) = params.as_object_mut()
+        {
+            // Even a clean blank workbook can be the owner of a pending save or an Undo/Redo state.
+            params.insert("keepExisting".into(), Json::Bool(true));
+        }
         if id == "view.zoomToSelection"
             && crate::grid::DISPLAY_SCALE > crate::grid::COMPACT_DISPLAY_SCALE
             && params.get("fitZoomMultiplier").is_none()
@@ -154,6 +177,12 @@ impl SheetApp {
     }
 
     pub fn run_or_alert(&mut self, id: &str, params: Json) {
+        if id == "file.close" && self.browser_write_pending() && params.get("force").and_then(Json::as_bool) != Some(true) {
+            if let Some(window) = self.session.active_window() {
+                self.browser_close_waiting = Some((window, params));
+            }
+            return;
+        }
         // A menu/shortcut opens the settings first; the Print page's button submits explicitly.
         if id == "file.print" {
             if self.services.print_native.is_some() {
@@ -197,7 +226,10 @@ impl SheetApp {
         }
         // A menu-style save that would lose something asks first; programmatic callers of `run`
         // get `warnings` in the result instead.
-        if matches!(id, "file.save" | "file.saveAs") && self.hold_save(SaveRequest::Command { id: id.into(), params: params.clone() }) {
+        if self.services.write_browser.is_none()
+            && matches!(id, "file.save" | "file.saveAs")
+            && self.hold_save(SaveRequest::Command { id: id.into(), params: params.clone() })
+        {
             return;
         }
         match self.run(id, params) {
@@ -554,7 +586,7 @@ impl SheetApp {
                         let path = if std::path::Path::new(&path).extension().is_none() { format!("{path}.xlsx") } else { path };
                         self.run_or_alert("file.save", json!({"path": path}));
                     }
-                } else if self.services.download.is_some() {
+                } else if self.has_web_delivery() {
                     let save_as = params.get("saveAs").and_then(Json::as_bool).unwrap_or(true);
                     if !self.hold_save(SaveRequest::Download { save_as }) {
                         self.download_workbook("xlsx", save_as);

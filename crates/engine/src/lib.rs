@@ -209,6 +209,10 @@ pub struct DocState {
     pub redo: Vec<HistoryEntry>,
     pub path: Option<String>,
     pub saved: Arc<Workbook>,
+    /// A different browser write replaced the file that held the saved snapshot.
+    saved_file_replaced: bool,
+    /// Safe next picker name if the file written had a different extension from its bytes.
+    pub browser_save_suggestion: Option<String>,
     pub revision: u64,
     /// Identifies this open workbook for the rest of the session: it never changes while the
     /// workbook is open (saving, renaming, reordering) and is never reused for another one.
@@ -399,6 +403,8 @@ impl DocState {
         }
         DocState {
             saved: wb.clone(),
+            saved_file_replaced: false,
+            browser_save_suggestion: None,
             wb,
             calc,
             selection: sel,
@@ -420,9 +426,9 @@ impl DocState {
             distinct_disclosed: vec![],
         }
     }
-    /// Report whether the current workbook differs from the last saved snapshot.
+    /// Report whether the current workbook differs from its saved copy, or has lost it.
     pub fn is_dirty(&self) -> bool {
-        !Arc::ptr_eq(&self.wb, &self.saved)
+        self.saved_file_replaced || !Arc::ptr_eq(&self.wb, &self.saved)
     }
     /// Reinterprets formula date text in the session's region, preserving the saved state.
     /// Undo/redo uses this too: a history snapshot must not restore an old application option.
@@ -841,6 +847,71 @@ impl Session {
     pub fn mark_saved(&mut self, uid: u64, workbook: Arc<Workbook>) {
         if let Some(d) = self.docs.iter_mut().find(|d| d.uid == uid) {
             d.saved = workbook;
+            d.saved_file_replaced = false;
+        }
+    }
+    /// The file actually written is distinct from the suggestion for a later picker. Rename each
+    /// distinct snapshot once so live edits, Undo/Redo and pending saves keep their identities.
+    pub fn mark_browser_file_saved<'a>(
+        &mut self,
+        uid: u64,
+        workbook: Arc<Workbook>,
+        name: String,
+        suggestion: Option<String>,
+        pending: impl IntoIterator<Item = &'a mut Arc<Workbook>>,
+    ) {
+        if let Some(d) = self.docs.iter_mut().find(|d| d.uid == uid) {
+            d.saved = workbook;
+            let path = Some(std::path::PathBuf::from(&name));
+            let mut renamed = std::collections::HashMap::new();
+            let mut set_path = |snapshot: &mut Arc<Workbook>| {
+                if snapshot.source_path != path {
+                    let updated = renamed.entry(Arc::as_ptr(snapshot)).or_insert_with(|| {
+                        let mut wb = (**snapshot).clone();
+                        wb.source_path = path.clone();
+                        Arc::new(wb)
+                    });
+                    *snapshot = updated.clone();
+                }
+            };
+            set_path(&mut d.wb);
+            set_path(&mut d.saved);
+            for entry in d.undo.iter_mut().chain(&mut d.redo) {
+                set_path(&mut entry.wb);
+            }
+            for group in self.groups.iter_mut().filter(|group| group.doc == uid) {
+                set_path(&mut group.wb);
+                for entry in &mut group.redo {
+                    set_path(&mut entry.wb);
+                }
+            }
+            if let Some(step) = self.group_step.as_mut().filter(|step| step.doc == uid) {
+                set_path(&mut step.after);
+            }
+            for (doc, snapshot) in self.region_frames.iter_mut().flatten() {
+                if *doc == uid {
+                    set_path(snapshot);
+                }
+            }
+            for snapshot in pending {
+                set_path(snapshot);
+            }
+            d.saved_file_replaced = false;
+            d.path = Some(name);
+            d.browser_save_suggestion = suggestion;
+        }
+    }
+    /// A download establishes the saved snapshot, but not a physical path the browser confirmed.
+    pub fn mark_browser_download(&mut self, uid: u64, workbook: Arc<Workbook>, suggestion: String) {
+        self.mark_saved(uid, workbook);
+        if let Some(d) = self.docs.iter_mut().find(|d| d.uid == uid) {
+            d.browser_save_suggestion = Some(suggestion);
+        }
+    }
+    /// Undo restores a workbook in memory, not an overwritten physical file.
+    pub fn mark_browser_file_replaced(&mut self, uid: u64) {
+        if let Some(d) = self.docs.iter_mut().find(|d| d.uid == uid) {
+            d.saved_file_replaced = true;
         }
     }
     pub fn active_mut(&mut self) -> Option<&mut DocState> {

@@ -37,6 +37,13 @@ pub(crate) struct AfterSave {
     pub quit: bool,
 }
 
+/// A browser write awaiting its exact result. A copy has no workbook to mark saved.
+pub(crate) struct PendingBrowserWrite {
+    pub ticket: u64,
+    pub snapshot: Option<(u64, std::sync::Arc<gridcraft_engine::model::Workbook>)>,
+    pub after: Option<AfterSave>,
+}
+
 /// A save that waits for the answer to what it would lose: all the question is about, so
 /// answering it never acts on whatever happens to be active, or on what the question became.
 #[derive(Clone, Debug)]
