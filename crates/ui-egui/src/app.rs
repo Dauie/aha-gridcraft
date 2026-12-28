@@ -19,6 +19,7 @@ pub(crate) use editing::{DRAFT_CODE_HIDDEN, DRAFT_SHEET_GONE};
 mod files;
 mod fonts;
 mod input;
+pub(crate) use input::SyntheticHandoff;
 mod keys;
 mod keystrokes;
 pub(crate) use keystrokes::Keystrokes;
@@ -51,6 +52,7 @@ impl SheetApp {
             ctrl_wheel: false,
             synthetic_pending: false,
             synthetic_injected_at_pass: None,
+            synthetic_handoff: None,
             links_from_synthetic: false,
             control_rx: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -329,6 +331,7 @@ impl SheetApp {
             self.synthetic.pop_front();
             self.synthetic_pending = false;
             self.synthetic_injected_at_pass = None;
+            self.synthetic_handoff = None;
         }
     }
 
@@ -408,6 +411,139 @@ mod lifecycle_tests {
         app.raw_input_hook(&ctx, &mut second);
         assert!(second.events.is_empty(), "an unapplied step is not injected a second time");
         assert_eq!(app.synthetic.len(), 2, "press and release stay distinct batches");
+    }
+
+    fn hidden_raw() -> egui::RawInput {
+        let mut raw = egui::RawInput::default();
+        raw.viewports.get_mut(&raw.viewport_id).unwrap().minimized = Some(true);
+        raw
+    }
+
+    /// Advance past the hidden tick and inspect only what the typing queue hands to future passes.
+    fn handed_after_hidden_tick(app: &mut SheetApp, ctx: &egui::Context, raw: egui::RawInput) -> Vec<egui::Event> {
+        ui_pass(ctx, raw, |_| {});
+        app.synthetic.pop_front();
+        app.synthetic_pending = false;
+        app.synthetic_injected_at_pass = None;
+        let mut delivered = Vec::new();
+        for _ in 0..4 {
+            let mut next = egui::RawInput::default();
+            app.raw_input_hook(ctx, &mut next);
+            delivered.extend(next.events.iter().cloned());
+            ui_pass(ctx, next, |_| {});
+        }
+        delivered
+    }
+
+    #[test]
+    fn a_hidden_logic_tick_preserves_the_synthetic_batch_in_reused_raw_input() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let step = egui::Event::PointerMoved(egui::pos2(10.0, 10.0));
+        app.synthetic.push_back(vec![step.clone()]);
+        app.synthetic.push_back(vec![key_event(true)]);
+        let mut raw = hidden_raw();
+        app.raw_input_hook(&ctx, &mut raw);
+        assert_eq!(raw.events, [step.clone()]);
+        let pass = ctx.cumulative_pass_nr();
+
+        // The hidden tick did not begin a UI pass or take RawInput. The next hook receives it back.
+        app.raw_input_hook(&ctx, &mut raw);
+        assert_eq!(ctx.cumulative_pass_nr(), pass);
+        assert_eq!(raw.events, [step], "the pending synthetic event must stay in the returned RawInput exactly once");
+        assert!(app.synthetic_pending);
+        assert_eq!(app.synthetic.len(), 2, "neither step was applied while hidden");
+    }
+
+    #[test]
+    fn a_pending_batch_does_not_steal_later_matching_real_pointer_or_text_events() {
+        use egui::{Event, pos2};
+        for [a, b] in [
+            [Event::PointerMoved(pos2(10.0, 10.0)), Event::PointerMoved(pos2(20.0, 20.0))],
+            [Event::Text("A".into()), Event::Text("B".into())],
+        ] {
+            for returned in [false, true] {
+                let ctx = egui::Context::default();
+                let mut app = app();
+                app.synthetic.push_back(vec![a.clone()]);
+                let mut raw = hidden_raw();
+                app.raw_input_hook(&ctx, &mut raw);
+                assert_eq!(raw.events, [a.clone()]);
+                if !returned {
+                    raw = hidden_raw();
+                }
+                raw.events.extend([b.clone(), a.clone()]);
+                app.raw_input_hook(&ctx, &mut raw);
+                assert_eq!(raw.events, if returned { vec![a.clone()] } else { Vec::new() });
+                assert_eq!(handed_after_hidden_tick(&mut app, &ctx, raw), [b.clone(), a.clone()]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_missing_or_shifted_handoff_prefix_does_not_remove_any_real_input() {
+        use egui::{Event, pos2};
+        let host = Event::PointerMoved(pos2(1.0, 1.0));
+        let synthetic = Event::PointerMoved(pos2(2.0, 2.0));
+        let fresh = Event::PointerMoved(pos2(3.0, 3.0));
+        for incoming in [vec![synthetic.clone()], vec![fresh, host.clone(), synthetic.clone()]] {
+            let ctx = egui::Context::default();
+            let mut app = app();
+            app.synthetic.push_back(vec![synthetic.clone()]);
+            let mut raw = hidden_raw();
+            raw.events.push(host.clone());
+            app.raw_input_hook(&ctx, &mut raw);
+            assert_eq!(raw.events, [host.clone(), synthetic.clone()]);
+            raw.events = incoming.clone();
+            app.raw_input_hook(&ctx, &mut raw);
+            assert!(raw.events.is_empty(), "none of the new input is returned as an already paced batch");
+            assert_eq!(handed_after_hidden_tick(&mut app, &ctx, raw), incoming);
+        }
+    }
+
+    #[test]
+    fn a_returned_synthetic_shift_does_not_enter_the_held_key_path() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let shift = egui::Event::Key { key: egui::Key::ShiftLeft, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::SHIFT };
+        app.synthetic.push_back(vec![shift.clone()]);
+        let mut raw = hidden_raw();
+        app.raw_input_hook(&ctx, &mut raw);
+        app.raw_input_hook(&ctx, &mut raw);
+        assert_eq!(raw.events, [shift]);
+        // A Shift re-queued by hand_over would come out again after this pass and look held.
+        assert!(handed_after_hidden_tick(&mut app, &ctx, raw).is_empty());
+    }
+
+    #[cfg(all(unix, not(target_vendor = "apple")))]
+    #[test]
+    fn hidden_replay_keeps_a_normalized_host_wheel_ahead_of_synthetic_input() {
+        use egui::{Event, Modifiers, MouseWheelUnit, TouchPhase, pos2, vec2};
+        let ctx = egui::Context::default();
+        let mut app = app();
+        app.ctrl_wheel = true;
+        let wheel = |phase, delta| Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            source: egui::MouseWheelSource::Unknown,
+            delta,
+            phase,
+            modifiers: Modifiers::NONE,
+        };
+        let scroll = wheel(TouchPhase::Move, vec2(0.0, 3.0));
+        let host = Event::PointerMoved(pos2(10.0, 10.0));
+        let synthetic = Event::PointerMoved(pos2(20.0, 20.0));
+        let fresh = Event::PointerMoved(pos2(30.0, 30.0));
+        app.synthetic.push_back(vec![synthetic.clone()]);
+        let mut raw = hidden_raw();
+        raw.events.extend([scroll.clone(), host.clone()]);
+        let expected = [wheel(TouchPhase::End, egui::Vec2::ZERO), scroll, host, synthetic];
+        app.raw_input_hook(&ctx, &mut raw);
+        assert_eq!(raw.events, expected, "the first hook finishes the old wheel touch");
+
+        raw.events.push(fresh.clone());
+        app.raw_input_hook(&ctx, &mut raw);
+        assert_eq!(raw.events, expected, "the returned host wheel and position still precede the synthetic position");
+        assert_eq!(handed_after_hidden_tick(&mut app, &ctx, raw), [fresh], "only the fresh position waits for the following pass");
     }
 
     #[cfg(all(unix, not(target_vendor = "apple")))]
