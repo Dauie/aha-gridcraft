@@ -134,27 +134,59 @@ fn ctrl_s_saves_the_open_cell_or_shows_the_same_error_as_enter() {
     assert!(writes.lock().unwrap().is_empty(), "a refused draft does not start any write");
 }
 
-#[test]
-fn letters_after_a_formula_bar_click_reach_the_opening_editor() {
-    let mut window = Window::open();
-    let field = crate::formula_bar::BarLayout::get(&window.ctx).field;
-    assert!(field.is_positive(), "the formula bar is laid out");
-    let at = field.center();
+fn click_in_separate_passes(window: &mut Window, at: Pos2, held_passes: usize) {
     let click = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-    // The browser gives the press and release their own passes. The letters already in the
-    // browser's input queue then arrive together, before the bar's text field has taken focus.
     window.frame(vec![Event::PointerMoved(at), click(true)]);
+    for _ in 0..held_passes {
+        window.frame(vec![]);
+    }
     window.frame(vec![click(false)]);
-    assert!(window.app.editor.as_ref().is_some_and(|ed| ed.from_formula_bar), "the click opened the formula bar for editing");
+}
+
+fn type_azx_and_commit(window: &mut Window, cell: CellRef) {
     let letters = [("a", Key::A), ("z", Key::Z), ("x", Key::X)];
     window.frame(letters.into_iter().flat_map(|(letter, k)| std::iter::once(Event::Text(letter.into())).chain(key(k))).collect());
     for _ in 0..4 {
         window.frame(vec![]);
     }
     window.frame(key(Key::Enter));
-    assert!(window.app.editor.is_none(), "Enter finished the formula bar edit");
+    assert!(window.app.editor.is_none(), "Enter finished the edit");
     let sheet = window.app.session.doc().unwrap().wb.active().unwrap();
-    assert_eq!(sheet.value(CellRef::new(0, 0)), gridcraft_engine::core::Value::text("azx"), "A1 must contain every letter after the click");
+    assert_eq!(sheet.value(cell), gridcraft_engine::core::Value::text("azx"), "{} must contain every letter after the click", cell.a1());
+}
+
+fn type_into_the_clicked_formula_bar(held_passes: usize) {
+    let mut window = Window::open();
+    let field = crate::formula_bar::BarLayout::get(&window.ctx).field;
+    assert!(field.is_positive(), "the formula bar is laid out");
+    // The browser delivers the letters together after the release, before TextEdit has focus.
+    click_in_separate_passes(&mut window, field.center(), held_passes);
+    assert!(window.app.editor.as_ref().is_some_and(|ed| ed.from_formula_bar), "the click opened the formula bar for editing");
+    type_azx_and_commit(&mut window, CellRef::new(0, 0));
+}
+
+#[test]
+fn letters_after_a_formula_bar_click_reach_the_opening_editor() {
+    type_into_the_clicked_formula_bar(0);
+}
+
+#[test]
+fn letters_after_a_held_formula_bar_click_reach_the_opening_editor() {
+    // Long enough to exhaust the press's wait while the pointer is still down.
+    type_into_the_clicked_formula_bar(6);
+}
+
+#[test]
+fn letters_after_a_held_cell_click_edit_the_clicked_cell() {
+    let mut window = Window::open();
+    let cell = CellRef::new(1, 1);
+    let sh = window.app.session.doc().unwrap().wb.active().unwrap();
+    let geo = crate::grid::Geo::new(sh, window.app.grid.rect.unwrap(), window.app.view().scroll);
+    let at = geo.screen_cell_rect(sh, cell).center();
+    click_in_separate_passes(&mut window, at, 6);
+    assert_eq!(window.app.session.doc().unwrap().selection.active, cell);
+    assert!(window.app.editor.is_none(), "a cell click selects it without opening a text field");
+    type_azx_and_commit(&mut window, cell);
 }
 
 #[test]
