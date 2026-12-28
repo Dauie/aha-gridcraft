@@ -135,6 +135,29 @@ fn ctrl_s_saves_the_open_cell_or_shows_the_same_error_as_enter() {
 }
 
 #[test]
+fn letters_after_a_formula_bar_click_reach_the_opening_editor() {
+    let mut window = Window::open();
+    let field = crate::formula_bar::BarLayout::get(&window.ctx).field;
+    assert!(field.is_positive(), "the formula bar is laid out");
+    let at = field.center();
+    let click = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    // The browser gives the press and release their own passes. The letters already in the
+    // browser's input queue then arrive together, before the bar's text field has taken focus.
+    window.frame(vec![Event::PointerMoved(at), click(true)]);
+    window.frame(vec![click(false)]);
+    assert!(window.app.editor.as_ref().is_some_and(|ed| ed.from_formula_bar), "the click opened the formula bar for editing");
+    let letters = [("a", Key::A), ("z", Key::Z), ("x", Key::X)];
+    window.frame(letters.into_iter().flat_map(|(letter, k)| std::iter::once(Event::Text(letter.into())).chain(key(k))).collect());
+    for _ in 0..4 {
+        window.frame(vec![]);
+    }
+    window.frame(key(Key::Enter));
+    assert!(window.app.editor.is_none(), "Enter finished the formula bar edit");
+    let sheet = window.app.session.doc().unwrap().wb.active().unwrap();
+    assert_eq!(sheet.value(CellRef::new(0, 0)), gridcraft_engine::core::Value::text("azx"), "A1 must contain every letter after the click");
+}
+
+#[test]
 fn end_in_the_same_native_batch_as_a_click_moves_the_cell_editor_caret() {
     let mut window = Window::open();
     window.app.run("cell.set", json!({"cell": "A1", "input": "abcdef"})).unwrap();
