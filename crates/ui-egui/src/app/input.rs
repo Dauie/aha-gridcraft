@@ -33,6 +33,9 @@ impl SheetApp {
         // Fast typing: at most one key that opens, closes or leaves a cell in each frame.
         let place = match &self.editor {
             Some(editor) if editor.enter_mode => Place::Entry,
+            // A click can open the formula bar before its TextEdit takes the keyboard.
+            // Python's code editor takes focus before reading input in its own pass.
+            Some(editor) if editor.from_formula_bar && !editor.python => Place::of(ctx),
             Some(_) => Place::Field,
             None if self.text_box_editor.is_some() => Place::Field,
             None => match Place::of(ctx) {
